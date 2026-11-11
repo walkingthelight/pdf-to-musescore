@@ -6,7 +6,7 @@ Date: 2026-10-26. Status: accepted.
 Most wrong turns were structural, not notes: repeats and endings dropped (the generated project never had any), pickup bars reported as errors, meter / key / clef changes missed or misplaced. Each was rebuilt by hand per score.
 
 ## Decision
-`lib/scorekit/structure.py` reads Audiveris's own sheet data (`.omr`), which holds what its MusicXML export loses: stack `special="PICKUP"` and `repeat="LEFT|RIGHT"` attributes, ENDING brackets (a real bracket has a leg; thin lines are ignored), and time / key / clef inters with positions. Items shown after the last note of a bar apply from the next bar. Stack numbers become score measure numbers through `skip_stacks`.
+`scorekit/structure.py` reads Audiveris's own sheet data (`.omr`), which holds what its MusicXML export loses: stack `special="PICKUP"` and `repeat="LEFT|RIGHT"` attributes, ENDING brackets (a real bracket has a leg; thin lines are ignored), and time / key / clef inters with positions. Items shown after the last note of a bar apply from the next bar. Stack numbers become score measure numbers through `skip_stacks`.
 - Applied automatically at `init` (and by `p2m.py structure NAME`): `pickups` and `barlines` (repeat signs, first / second endings).
 - Reported only, as `check:` lines and `structure.json`: meter, key and clef changes, conflicting reads at one measure, a first ending with no second one, endings read as open, clefs that "change" four or more times (Audiveris confusing clefs). `structure NAME --apply-all` writes them in.
 Because the data comes from Audiveris it also works on scans; no PDF vector parsing is needed.

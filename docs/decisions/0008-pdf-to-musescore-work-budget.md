@@ -6,7 +6,7 @@ Date: 2026-10-26. Status: accepted.
 Triage (ADR 0006) only gates a file before work starts. Once a file is "risky" nothing stopped the fix loop from running for hours on one score.
 
 ## Decision
-Each work folder has `status.json` (`lib/scorekit/budget.py`). A score is parked, with its work kept, when any of these holds at the start of `build` / `render` / `deliver`:
+Each work folder has `status.json` (`scorekit/budget.py`). A score is parked, with its work kept, when any of these holds at the start of `build` / `render` / `deliver`:
 - more than 45 minutes of wall-clock time since `init`;
 - 6 build rounds used;
 - overrides on more than 25% of measures (that is hand transcription, not conversion).

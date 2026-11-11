@@ -1,4 +1,4 @@
-"""lib/scorekit: the grid, the score spec, the MusicXML builder and the checks (no PDFs, Audiveris or MuseScore needed).
+"""scorekit: the grid, the score spec, the MusicXML builder and the checks (no PDFs, Audiveris or MuseScore needed).
 
 Run:  python3 -m unittest discover -s tests -v     (from the repo root)
 """
@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from lib.scorekit import budget, builder, checks, grid, omr, review, spec, structure, text, triage  # noqa: E402
+from scorekit import budget, builder, checks, grid, omr, review, spec, structure, text, triage  # noqa: E402
 
 PROJECT = {"title": "T", "nmeas": 3, "parts": [{"id": "P1", "name": "Voice"}, {"id": "P2", "name": "Piano"}],
            "staves": [{"key": "V", "part": "P1", "clef": "G"}, {"key": "RH", "part": "P2", "clef": "G"}, {"key": "LH", "part": "P2", "clef": "F"}],

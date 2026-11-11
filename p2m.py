@@ -1,7 +1,7 @@
 """PDF score -> MuseScore, version 2: a work folder per score holding Audiveris's output, an editable text spec, an overrides
 file and the checks, so every correction is a line of text that survives a rebuild.
 
-Subcommands (NAME = work folder under pa.paths.PDF_TO_MUSESCORE):
+Subcommands (NAME = work folder under paths.PDF_TO_MUSESCORE):
   probe PDF       what kind of PDF (vector / scan, dpi, music font) and which pages hold music; no Audiveris
   init NAME PDF [--pages 2-6] [--piano 2] [--font Doremi|MScore|Maestro] [--prep auto|off] [--key G] [--time 4/4] [--pickup BEATS]
                   run Audiveris (pages auto-detected unless given), write project.json + spec_auto.txt + triage.json and print the
@@ -31,7 +31,7 @@ Subcommands (NAME = work folder under pa.paths.PDF_TO_MUSESCORE):
 Edit project.json (meter/key/clef maps, repeats, marks, skip_stacks) and overrides.txt (spec lines that replace a voice;
 `DELETE` removes one); rerun build. Lyrics, chord symbols and articulations are not handled here.
 
-Usage: python3 "py scripts/pdf_to_musescore/p2m.py" init Chandelier chandelier.pdf --pages 2-9
+Usage: python3 p2m.py init Chandelier chandelier.pdf --pages 2-9
 Project: pdf -> MuseScore
 Status: active
 Needs: Audiveris, MuseScore 4, pdftoppm; pip: pdfplumber, Pillow, numpy, scipy
@@ -43,10 +43,10 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import re  # noqa: E402
-from lib.scorekit import budget, builder, checks, fonts, omr, prep, render, review, spec, structure, text, triage  # noqa: E402
-from pa import paths  # noqa: E402
+from scorekit import budget, builder, checks, fonts, omr, prep, render, review, spec, structure, text, triage  # noqa: E402
+import paths  # noqa: E402
 
 
 def work(name):
@@ -232,7 +232,7 @@ def run_text(name, lyrics=None, chords=None):
 
 
 def run_prep(a, w, pdf):
-    """Fakebook-style scans: straighten, crop and copy the clef/key/time onto systems that lack them (lib/scorekit/prep.py).
+    """Fakebook-style scans: straighten, crop and copy the clef/key/time onto systems that lack them (scorekit/prep.py).
     Replaces w/in.pdf with the prepared pages and keeps the scan as in_original.pdf. Exits, with the work folder removed,
     to ask the person when the header cannot be read and no key/time was given. Returns True when pages were replaced."""
     report = prep.analyze(a.pdf)
