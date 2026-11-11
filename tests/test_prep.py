@@ -1,4 +1,4 @@
-"""lib/scorekit/prep.py and the p2m octave helper: staff finding, decorative-line rejection, clef detection, header copy and
+"""scorekit/prep.py and the p2m octave helper: staff finding, decorative-line rejection, clef detection, header copy and
 crop on synthetic lead-sheet pages (numpy arrays; no PDFs, Audiveris or MuseScore needed).
 
 Run:  python3 -m unittest tests.test_prep -v     (from the repo root)
@@ -16,7 +16,7 @@ from scipy import ndimage
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from lib.scorekit import prep  # noqa: E402
+from scorekit import prep  # noqa: E402
 
 IL = 20          # interline of the synthetic pages
 W, H = 1200, 1700
@@ -161,7 +161,7 @@ class Prepare(unittest.TestCase):
 
 class OctaveShift(unittest.TestCase):
     def test_shift_octaves(self):
-        spec_ = importlib.util.spec_from_file_location("p2m", ROOT / "py scripts" / "pdf_to_musescore" / "p2m.py")
+        spec_ = importlib.util.spec_from_file_location("p2m", ROOT / "p2m.py")
         p2m = importlib.util.module_from_spec(spec_)
         spec_.loader.exec_module(p2m)
         text_ = "m1 VOICE v1: D6/12 F#5~/6 r/6 C5+E5/24:la\nm2 VOICE v1: R\n"

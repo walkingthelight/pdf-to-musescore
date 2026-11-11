@@ -94,7 +94,7 @@ def chord_gaps(marks, nmeas, run=3):
 
 def lyric_words(sp, staves, nmeas):
     """{measure: [syllable text]} for verse 1 and verse 2 (first two verses) from the final spec: {(measure, verse): 'text'}."""
-    from lib.scorekit import spec as specmod
+    from scorekit import spec as specmod
     out = {}
     for n in range(1, nmeas + 1):
         for s in staves:
@@ -152,7 +152,7 @@ def pdf_text(pdf_path, layout, piano=0):
     """{stack: {'chords': [text], 'lyrics': 'letters'}} from the PDF's text layer: chord-shaped words above the top staff of a system,
     other words just below each vocal staff (all but the last `piano` staves of the system)."""
     import pdfplumber
-    from lib.scorekit import checks
+    from scorekit import checks
     out = {}
     with pdfplumber.open(pdf_path) as pdf:
         for pg in layout:
