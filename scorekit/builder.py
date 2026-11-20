@@ -280,7 +280,7 @@ def build(project, spec):
         sp = _sub(pls, "score-part", id=p["id"])
         _sub(sp, "part-name", p["name"])
         _sub(sp, "part-abbreviation", p.get("abbr", p["name"]))
-        _sub(_sub(sp, "score-instrument", id=p["id"] + "-I1"), "instrument-name", p["name"])
+        _sub(_sub(sp, "score-instrument", id=p["id"] + "-I1"), "instrument-name", p.get("instrument", p["name"]))
         mi = _sub(sp, "midi-instrument", id=p["id"] + "-I1")
         _sub(mi, "midi-channel", i)
         _sub(mi, "midi-program", p.get("program", 1))

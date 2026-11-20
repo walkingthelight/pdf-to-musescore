@@ -181,7 +181,7 @@ def generate(xml_path, mapping, nmeas, measure_index=None, U=12, lyrics=False):
                 lines.append(f"m{n} {skey} v1: R")
                 continue
             ms = parts[pi].findall("measure")
-            if xi > len(ms):                       # a part shorter than the layout: treat the missing measures as rests
+            if not xi or xi > len(ms):             # a part shorter than the layout, or a bar Audiveris has no measure for: a rest
                 lines.append(f"m{n} {skey} v1: R")
                 continue
             m = ms[xi - 1]

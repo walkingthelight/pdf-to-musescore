@@ -11,6 +11,7 @@ Needs: stdlib only (pdfplumber for the skeleton)
 import re
 
 RED = "#FF0000"
+MIN_KEPT = 0.40      # a partial score is only written when at least this share of its measures was read
 # what makes a measure unclear enough to skip; lyrics/chords flags only mean the text is unverified, not the notes
 KINDS = ("structure", "pitch", "rhythm", "tuplets")
 TEXT_KINDS = ("lyrics", "chords")
@@ -98,6 +99,29 @@ def apply(project, sp, staves):
         marks.append({"m": first, "staff": staves[0], "kind": "words", "text": label(first, last, reason),
                       "color": RED, "bold": True, "placement": "above"})
     return marks
+
+
+def too_small(nmeas, skipped):
+    """True when fewer than MIN_KEPT of the measures would be kept: not worth writing as a score."""
+    return nmeas <= 0 or (nmeas - len(skipped)) / nmeas < MIN_KEPT
+
+
+def report_too_small(title, nmeas, skipped, context=""):
+    """Markdown for a conversion that fell below the minimum: no score was written; says why and what to try."""
+    kept = nmeas - len(skipped)
+    lines = [f"# {title}: no score written", ""]
+    if context:
+        lines += [context, ""]
+    lines += [f"Only {kept} of {nmeas} measures ({kept / max(nmeas, 1):.0%}) could be read reliably, below the {MIN_KEPT:.0%} minimum for a partial score, "
+              "so nothing was written. The work folder is kept.", "",
+              "Options: a cleaner PDF or rescan; `p2m.py partial NAME --kinds structure,pitch` to stop rhythm flags from skipping measures; "
+              "correct measures in overrides.txt and run `partial` again; or transcribe it in MuseScore.", ""]
+    if skipped:
+        lines += ["## What was unclear", ""]
+        for first, last, reason in runs(skipped):
+            lines.append(f"- {label(first, last, reason)[len('SKIPPED '):]}")
+        lines.append("")
+    return "\n".join(lines)
 
 
 def report(title, nmeas, skipped, context="", unverified_text=None):

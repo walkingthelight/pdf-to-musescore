@@ -108,6 +108,11 @@ def to_project(per, events, project, system_roles=None):
     """Proposed project fields: {pickups, barlines, time, key, clef_changes, notes}. Stack numbers become score measure numbers via skip_stacks."""
     skip = sorted(project.get("skip_stacks", []))
     score = lambda s: s - sum(1 for k in skip if k < s)
+    if project.get("stack_map"):       # multi-measure rests: a page bar's marks go on its first score measure
+        first = {}
+        for n_, st_ in enumerate(project["stack_map"], 1):
+            first.setdefault(st_, n_)
+        score = lambda s: first.get(s, s)
     out = {"pickups": [], "barlines": {}, "time": [], "key": [], "clef_changes": {}, "notes": []}
     for s in sorted(per):
         if s in skip:
