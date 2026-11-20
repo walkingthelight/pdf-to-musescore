@@ -16,6 +16,7 @@ python3 p2m.py build Chandelier
 python3 p2m.py check Chandelier                # writes review.html
 python3 p2m.py render Chandelier
 python3 p2m.py deliver Chandelier --as "Chandelier"
+python3 p2m.py init Silver_Bells score.pdf --quartet brass   # TTBB instrument preset: sax (default) | brass | chamber
 python3 p2m.py partial Chandelier            # what could be read; unclear measures skipped whole, with red notes saying why
 ```
 
@@ -38,7 +39,7 @@ The tests use synthetic pages and specs; they need no PDFs, Audiveris or MuseSco
 
 ## Design
 
-The decision records in `docs/decisions/` (0005 to 0012) explain the pipeline: spec format, triage, review pack, work
-budget, structure layer, text stage, fakebook-scan prep and partial output.
+The decision records in `docs/decisions/` (0005 to 0013) explain the pipeline: spec format, triage, review pack, work
+budget, structure layer, text stage, fakebook-scan prep, partial output, TTBB quartets and style.
 
 Split out of the Personal Archaeology scripts repo with its history preserved.
