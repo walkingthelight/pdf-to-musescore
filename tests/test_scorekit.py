@@ -459,21 +459,56 @@ class QuartetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             quartets.resolve("kazoo")
 
-    def test_four_staves_get_one_instrument_each(self):
+    def test_four_staves_get_generic_labels_and_one_sound_each(self):
         from scorekit import quartets
         ps = quartets.assign(self.parts(4), ["P0", "P1", "P2", "P3"])
-        self.assertEqual([p["name"] for p in ps], ["Alto Sax", "Tenor Sax 1", "Tenor Sax 2", "Baritone Sax"])
+        self.assertEqual([p["name"] for p in ps], ["T1", "T2", "B1", "B2"])
+        self.assertEqual([p["instrument"] for p in ps], ["Alto Sax", "Tenor Sax", "Tenor Sax", "Bari Sax"])
         self.assertEqual([p["program"] for p in ps], [66, 67, 67, 68])
 
-    def test_two_staves_pair_the_voices_and_other_counts_stay_voice(self):
+    def test_two_staves_are_t1_t2_and_b1_b2_and_other_counts_stay_voice(self):
         from scorekit import quartets
         ps = quartets.assign(self.parts(2), ["P0", "P1"], "chamber")
-        self.assertEqual([p["name"] for p in ps], ["Viola / Viola Section", "Bassoon / Cello"])
-        self.assertEqual([p["program"] for p in ps], [42, 43])
+        self.assertEqual([p["name"] for p in ps], ["T1/T2", "B1/B2"])
+        self.assertEqual([(p["instrument"], p["program"]) for p in ps], [("Viola", 42), ("Violoncello", 43)])
         self.assertEqual(quartets.assign(self.parts(3), ["P0", "P1", "P2"]), self.parts(3))
+
+    def test_part_name_shows_the_label_and_instrument_name_carries_the_sound(self):
+        from scorekit import quartets
+        project = {"title": "t", "U": 12, "nmeas": 1, "staves": [{"key": "A", "part": "P0", "clef": "G"}], "time": [[1, [4, 4]]], "key": [[1, 0]],
+                   "parts": quartets.assign(self.parts(2), ["P0", "P1"])[:1]}
+        xml = ET.tostring(builder.build(project, {(1, "A"): {1: "R"}}).getroot(), encoding="unicode")
+        self.assertIn("<part-name>T1/T2</part-name>", xml)
+        self.assertIn("<instrument-name>Alto Sax</instrument-name>", xml)
+        self.assertNotIn("<transpose", xml)
 
     def test_standard_style_hides_empty_staves_and_makes_multimeasure_rests_from_two(self):
         from scorekit import render
         self.assertIn("<hideEmptyStaves>1</hideEmptyStaves>", render.DEFAULT_STYLE)
         self.assertIn("<createMultiMeasureRests>1</createMultiMeasureRests>", render.DEFAULT_STYLE)
         self.assertIn("<minEmptyMeasures>2</minEmptyMeasures>", render.DEFAULT_STYLE)
+
+
+class UnbuildableTests(unittest.TestCase):
+    def test_off_grid_duration_and_short_bar_are_found_per_measure(self):
+        import tempfile, json
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        import p2m, paths
+        with tempfile.TemporaryDirectory() as d:
+            paths.PDF_TO_MUSESCORE = Path(d)
+            w = Path(d) / "x"
+            w.mkdir()
+            (w / "project.json").write_text(json.dumps({"U": 12, "time": [[1, [4, 4]]]}), encoding="utf-8")
+            (w / "overrides.txt").write_text("", encoding="utf-8")
+            (w / "spec_auto.txt").write_text("m1 A v1: C4/48\nm2 A v1: C4/4 r/44\nm3 A v1: C4/24\nm4 A v1: R\n", encoding="utf-8")
+            bad = p2m.unbuildable_measures("x")
+        self.assertEqual(sorted(bad), [2, 3])
+
+
+class PartialMinimumTests(unittest.TestCase):
+    def test_below_forty_percent_kept_is_too_small(self):
+        from scorekit import partial
+        self.assertFalse(partial.too_small(10, {n: "x" for n in range(1, 7)}))     # 4 of 10 kept: exactly 40%
+        self.assertTrue(partial.too_small(10, {n: "x" for n in range(1, 8)}))      # 3 of 10 kept
+        self.assertTrue(partial.too_small(0, {}))
+        self.assertIn("no score written", partial.report_too_small("T", 10, {n: "x" for n in range(1, 8)}))

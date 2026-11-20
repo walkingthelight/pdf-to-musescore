@@ -18,3 +18,6 @@ Until now a score that was too hard (triage "skip", Audiveris exporting nothing)
 - The partial score can be mostly blank when the checks flag almost everything (rhythm columns are noisy on scores with multi-measure rests); the report says so. `--kinds structure,pitch` is the loosest sensible setting.
 - Measure numbers are the converter's bar count, not the printed numbers (a multi-measure rest is one bar).
 - The skeleton assumes C major, and 4/4 when no meter glyph is found; both are noted in the report.
+
+## Amendment 2026-11-20: minimum 40% kept
+A partial score is only written when at least 40% of its measures were read (`partial.MIN_KEPT`). Below that nothing is written: `changelog.md` says how little was readable and what to try (cleaner PDF, `--kinds structure,pitch`, overrides, hand transcription) and the work folder is kept. This also ends the all-skipped skeleton as an output: a skeleton has 0% kept, so it is now a report only.

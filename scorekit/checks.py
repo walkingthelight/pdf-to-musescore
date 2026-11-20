@@ -28,7 +28,7 @@ def staff_step(top, bottom_line_y, line_gap):
 
 def pitch_from_step(step, clef, g_octave=4):
     """Diatonic index of a note `step` half-lines above the bottom line under a treble ('T') or bass ('B') clef."""
-    base = diatonic("E", g_octave) if clef == "T" else diatonic("G", 2)
+    base = diatonic("E", g_octave - (clef == "T8")) if clef in ("T", "T8") else diatonic("G", 2)
     return base + step
 
 
@@ -129,11 +129,12 @@ def key_defaults(fifths):
     return d
 
 
-def read_pdf_heads(pdf_path, layout, prof, key_at=lambda stack: 0, positions=None):
+def read_pdf_heads(pdf_path, layout, prof, key_at=lambda stack: 0, positions=None, staff_clefs=None):
     """{score stack number: {role: [(letter, octave, alter)]}} for every note head on the pages in `layout`.
 
     layout: [{'page': n, 'width_ratio': pdf_width/omr_width, 'systems': [{'roles': [...per staff...], 'stacks': [(left, right)]}]}]
     roles are 'voc', 'rh' or 'lh'; stacks are Audiveris measure extents in omr pixels.
+    staff_clefs: per staff of a system ('T8' for a treble-8vb staff), from the project; the glyph reader cannot see the 8.
     If `positions` is a dict it is filled with {stack: [(role, staff id, x in PDF points, diatonic index, 0.0)]}.
     """
     import pdfplumber
@@ -190,6 +191,8 @@ def read_pdf_heads(pdf_path, layout, prof, key_at=lambda stack: 0, positions=Non
                             for x, cf_ in clefs[si]:
                                 if x <= ox + 1:
                                     clef = cf_
+                            if clef == "T" and staff_clefs and i < len(staff_clefs) and staff_clefs[i] == "T8":
+                                clef = "T8"      # the 8 under a tenor clef is drawn as a path, so it comes from the project's clef (Audiveris)
                             step = staff_step(top, st[4], gap)
                             d = pitch_from_step(step, clef, prof["g_octave"])
                             for ax, atop, at in accs:

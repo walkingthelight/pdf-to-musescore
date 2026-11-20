@@ -27,7 +27,8 @@ Subcommands (NAME = work folder under paths.PDF_TO_MUSESCORE):
                   Choir. init / batch take --quartet; 4 vocal staves get one instrument each, 2 staves get tenors / low voices.
   partial NAME [--reason ..] [--kinds pitch,rhythm,..] [--skip 1-21=WHY]   write what could be read and blank the rest (ADR 0012): flagged measures
                   are skipped whole (measure rests plus a red note in the score saying where and why), the .mscz and changelog.md are written.
-                  Runs by itself when a score is parked, is over budget, or Audiveris exports nothing (vector PDFs: a blank skeleton).
+                  Runs by itself when a score is parked, is over budget, or Audiveris exports nothing. At least 40% of the measures must be kept
+                  (partial.MIN_KEPT) or no score is written, only a changelog.md saying why.
   park NAME [--reason ..] / resume NAME [--minutes 30 --rounds 3]   set a score aside (work kept) / give it more budget
   batch PDF..  [--piano N]   init + build + check for each file with no eye-reading; prints what each one needs
   Budget (ADR 0008): 45 min since init, 6 build rounds, or overrides on over 25% of measures parks the score: build / render /
@@ -42,6 +43,7 @@ Status: active
 Needs: Audiveris, MuseScore 4, pdftoppm; pip: pdfplumber, Pillow, numpy, scipy
 """
 import argparse
+import collections
 import json
 import shutil
 import sys
@@ -50,7 +52,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import re  # noqa: E402
-from scorekit import budget, builder, checks, fonts, omr, partial, prep, quartets, render, review, spec, structure, text, triage  # noqa: E402
+from scorekit import align, budget, builder, checks, fonts, grid, omr, partial, prep, quartets, render, review, spec, structure, text, triage  # noqa: E402
 import paths  # noqa: E402
 
 
@@ -158,19 +160,23 @@ def cmd_batch(a):
                 budget.start(w, state="skipped")
             continue
         if (work(name) / "project.json").exists() and load_project(name).get("skeleton"):
-            summary.append((name, "partial", "Audiveris exported nothing: blank skeleton written"))
+            summary.append((name, "no score", "Audiveris exported nothing: nothing readable, report only"))
             continue
         w = work(name)
         tri = json.loads((w / "triage.json").read_text(encoding="utf-8"))
         if tri["verdict"] == "skip":
             budget.park(w, budget.load(w), "; ".join(tri["reasons"]), state="skipped")
-            _try_partial(name, "; ".join(tri["reasons"]))
-            summary.append((name, "partial", "; ".join(tri["reasons"])[:80]))
+            out = _try_partial(name, "; ".join(tri["reasons"]))
+            summary.append((name, "no score" if out.startswith("No partial") else "partial", "; ".join(tri["reasons"])[:80]))
             continue
-        do_build(name)
-        flags = do_check(name)
-        remember_flags(name, flags, "check")
-        summary.append((name, tri["verdict"], f"{len(flags)} measure(s) to read"))
+        try:
+            do_build(name)
+            flags = do_check(name)
+            remember_flags(name, flags, "check")
+            summary.append((name, tri["verdict"], f"{len(flags)} measure(s) to read"))
+        except Exception as e:      # a spec that cannot be built: skip the bad measures instead of stopping the batch
+            out = _try_partial(name, f"build failed ({e})")
+            summary.append((name, "no score" if out.startswith("No partial") else "partial", f"build failed: {str(e)[:60]}"))
     print("\nBATCH SUMMARY")
     for n, v, note in summary:
         print(f"  {n:28} {v:8} {note}")
@@ -359,6 +365,12 @@ def cmd_init(a):
         staves += [{"key": "RH", "part": "PNO", "clef": "G"}] + ([{"key": "LH", "part": "PNO", "clef": "F"}] if a.piano == 2 else [])
     root = ET.parse(xml_path).getroot()
     xml_parts = root.findall("part")
+    for i, st in enumerate(staves):       # clefs as Audiveris read them (a TTBB score has a treble-8vb tenor staff and a bass-clef bass staff)
+        if st["key"] in ("RH", "LH") or i >= len(xml_parts):
+            continue
+        ck = xml_parts[i].find(".//clef")
+        if ck is not None and ck.findtext("sign") in ("G", "F", "C"):
+            st["clef"] = ck.findtext("sign") + ("8" if ck.findtext("sign") == "G" and int(ck.findtext("clef-octave-change") or 0) < 0 else "")
     n_xml = max(len(p.findall("measure")) for p in xml_parts)
     meter, key = [], []
     for m in xml_parts[0].findall("measure"):
@@ -375,6 +387,13 @@ def cmd_init(a):
                "barlines": {}, "marks": [], "detected_by_audiveris": {"xml_measures": n_xml, "stacks": nstacks}}
     (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
     (w / "layout.json").write_text(json.dumps(lay), encoding="utf-8")
+    maps = _bar_alignment(w, project, xml_path, prof_name)
+    if maps:
+        project["stack_map"], project["xml_map"] = maps
+        project["nmeas"] = len(maps[0])
+        (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
+        print(f"bar alignment: {nstacks} bars on the page, {n_xml} measures from Audiveris -> {project['nmeas']} score measures "
+              f"({sum(1 for x in maps[1] if x == 0)} bar(s) Audiveris has no measure for)")
     (w / "overrides.txt").write_text("# spec lines that replace a voice; `DELETE` removes one\n", encoding="utf-8")
     wanted = prep.parse_clef(a.clef) if getattr(a, "clef", None) else (0 if prepared else None)
     seen = prep.clef_octave(xml_path)
@@ -449,14 +468,36 @@ def cmd_triage(a):
     print_verdict(t["verdict"], t["reasons"], t.get("metrics"))
 
 
+def _bar_alignment(w, project, xml_path, font):
+    """(stack_map, xml_map) for vector PDFs whose MusicXML does not have one measure per page bar (multi-measure rests, bars Audiveris
+    dropped or merged); None when they line up or the PDF has no readable note heads."""
+    if not font or project["skip_stacks"]:
+        return None
+    try:
+        lay = _score_layout(w, project)
+        heads = checks.read_pdf_heads(w / "in.pdf", lay, fonts.profile(font), lambda st: 0, None,
+                                      ["T8" if st["clef"] == "G8" else None for st in project["staves"]])
+        xml = checks.xml_pitches(xml_path, {(p["id"], None): "voc" for p in project["parts"]})
+        n_xml = max(int(m.get("number")) for m in ET.parse(xml_path).getroot().find("part").findall("measure"))
+        mk = lambda d: collections.Counter((l, o) for roles in [d] for items in roles.values() for l, o, _ in items)
+        stack_sets = [mk(heads.get(k, {})) for k in range(1, project["nmeas"] + 1)]
+        xml_sets = [mk(xml.get(k, {})) for k in range(1, n_xml + 1)]
+    except Exception:
+        return None
+    pairs = align.align(stack_sets, xml_sets)
+    return None if pairs is None else ([a for a, _ in pairs], [b for _, b in pairs])
+
+
 def auto_spec(project, lay, xml_path):
     npiano = project["piano_staves"]
     skip = set(project["skip_stacks"])
     idx = [n for n in range(1, project["nmeas"] + 1) if n not in skip]
+    stack_idx = project.get("stack_map") or idx          # score measure -> page bar; with multi-measure rests several measures share one
+    xml_idx = project.get("xml_map") or idx
 
     def staff_fn(key):
         def fn(n):
-            sysm = system_of(lay, idx[n - 1])
+            sysm = system_of(lay, stack_idx[n - 1])
             piano, voc = part_roles(sysm, npiano)
             if key in ("RH", "LH"):
                 return (piano - 1, 1 if key == "RH" else 2) if piano else (None, None)
@@ -464,8 +505,8 @@ def auto_spec(project, lay, xml_path):
             return (voc[names.index(key)] - 1, None) if key in names else (None, None)
         return fn
     mapping = {s["key"]: staff_fn(s["key"]) for s in project["staves"]}
-    project["nmeas_scored"] = len(idx)
-    text = spec.generate(xml_path, mapping, len(idx), idx, project["U"], lyrics=project.get("text", {}).get("lyrics", True))
+    project["nmeas_scored"] = len(xml_idx)
+    text = spec.generate(xml_path, mapping, len(xml_idx), xml_idx, project["U"], lyrics=project.get("text", {}).get("lyrics", True))
     return shift_octaves(text, project["octave_shift"]) if project.get("octave_shift") else text
 
 
@@ -530,8 +571,9 @@ def do_check(name, glyphs=True):
     project = load_project(name)
     skip = project["skip_stacks"]
     nscored = project["nmeas"] - len(skip)
-    idx = [n for n in range(1, project["nmeas"] + 1) if n not in skip]
+    idx = project.get("stack_map") or [n for n in range(1, project["nmeas"] + 1) if n not in skip]
     stack_of = lambda n: idx[n - 1]
+    first_of = align.first_score_measure(project["stack_map"]) if project.get("stack_map") else None
     flags = {}
     problems = checks.structure(w / "out.musicxml")
     print(f"structure: {len(problems)} problem(s)")
@@ -548,8 +590,9 @@ def do_check(name, glyphs=True):
     keymap = project["key"]
     def key_at(stack):
         f = 0
+        n = first_of.get(stack, stack) if first_of else stack
         for start, val in keymap:
-            if stack >= start:
+            if n >= start:
                 f = val
         return f
     xml_roles = {(p["id"], None): "voc" for p in project["parts"]}
@@ -559,7 +602,9 @@ def do_check(name, glyphs=True):
     positions, numerals = {}, None
     if project.get("font"):
         prof = fonts.profile(project["font"])
-        heads = checks.read_pdf_heads(w / "in.pdf", lay, prof, key_at, positions)
+        heads = checks.read_pdf_heads(w / "in.pdf", lay, prof, key_at, positions, ["T8" if st["clef"] == "G8" else None for st in project["staves"]])
+        if first_of:      # multi-measure rests: the page bar's heads belong to the first score measure of that bar
+            heads = {first_of[st]: roles for st, roles in heads.items() if st in first_of}
         gl = checks.compare(heads, xml, skip, nscored)
         print(f"glyph pitches: {len(gl)} measure-role mismatch(es)")
         for p in gl[:60]:
@@ -619,6 +664,35 @@ def cmd_render(a):
     pages = render.render_pages(out, w / "render")
     print(out, f"+ {len(pages)} page image(s) in {w}")
 
+def unbuildable_measures(name):
+    """{measure: reason} for measures whose spec cannot be built: an unreadable token, a duration that is not a note value, or a bar that
+    does not add up to the meter. These are skipped whole before the build (ADR 0012), so one bad bar cannot sink the score."""
+    w = work(name)
+    project = load_project(name)
+    sp = spec.read_lines((w / "spec_auto.txt").read_text(encoding="utf-8"))
+    try:
+        spec.apply_overrides(sp, "\n".join(l for l in (w / "overrides.txt").read_text(encoding="utf-8").splitlines() if not l.startswith("#")), [])
+    except ValueError:
+        pass
+    U = project.get("U", 12)
+    bad = {}
+    for (m, st), voices in sorted(sp.items()):
+        for v, t in voices.items():
+            try:
+                tk = spec.parse_tokens(t)
+                if tk == "R":
+                    continue
+                for x in tk:
+                    grid.note_type(x.dur, x.triplet, U)
+                ts = [x for x in project["time"] if x[0] <= m]
+                b, bt = (ts[-1][1] if ts else [4, 4])
+                if spec.total(tk, U) != b * 4 * U // bt:
+                    bad.setdefault(m, "bar length does not match the meter")
+            except ValueError:
+                bad.setdefault(m, "unreadable note value")
+    return bad
+
+
 def produce_partial(name, reason, kinds=partial.KINDS, explicit=None):
     """Write what could be read (ADR 0012): flagged measures are skipped whole, the rest is kept, the score is converted and
     a change log is written. Returns a one-line summary. Skeleton projects (Audiveris exported nothing) skip every measure."""
@@ -629,17 +703,27 @@ def produce_partial(name, reason, kinds=partial.KINDS, explicit=None):
     if project.get("skeleton"):
         skipped = partial.choose({}, whole_reason=reason, nmeas=nmeas)
     else:
-        project["skipped"] = {}
+        pre = unbuildable_measures(name)
+        pre.update({n: "Audiveris has no measure for this bar" for n, x in enumerate(project.get("xml_map", []), 1) if x == 0})
+        project["skipped"] = {str(n): r for n, r in pre.items()}
         (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
         try:
             do_build(name)
             flags = do_check(name)
-            skipped = partial.choose(flags, kinds)
+            skipped = dict(pre)
+            skipped.update(partial.choose(flags, kinds))
             unverified = [n for n, m in flags.items() if n not in skipped and any(partial.kind_of(x) in partial.TEXT_KINDS for x in m)]
         except Exception as e:      # the spec cannot even be built or checked: nothing in it can be trusted
             skipped = partial.choose({}, whole_reason=f"{reason}; spec could not be built ({e})", nmeas=nmeas)
     skipped.update(explicit or {})
     project = load_project(name)
+    if partial.too_small(nmeas, skipped):         # below the minimum share kept: no score, only a report
+        project.pop("skipped", None)
+        (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
+        ctx = f"Why partial: {reason}." + "".join(" Note: " + n + "." for n in project.get("skeleton_notes", []))
+        (w / "changelog.md").write_text(partial.report_too_small(project["title"], nmeas, skipped, ctx), encoding="utf-8")
+        return (f"No partial score written: only {nmeas - len(skipped)} of {nmeas} measures could be read, below the {partial.MIN_KEPT:.0%} minimum "
+                f"(report in {w / 'changelog.md'}). ")
     project["skipped"] = {str(n): r for n, r in sorted(skipped.items())}
     (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
     do_build(name)
@@ -690,7 +774,7 @@ def cmd_quartet(a):
     project = load_project(a.name)
     project["parts"] = quartets.assign(project["parts"], [p["id"] for p in project["parts"] if p["id"] != "PNO"], key)
     (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
-    print(f"{a.name}: {quartets.PRESETS[key]['title']} ->", "; ".join(f"{p['name']} (program {p['program']})" for p in project["parts"]), "\nRebuild with: build / render")
+    print(f"{a.name}: {quartets.PRESETS[key]['title']} ->", "; ".join(f"{p['name']} = {p.get('instrument', p['name'])} (program {p['program']})" for p in project["parts"]), "\nRebuild with: build / render")
 
 
 def cmd_partial(a):
