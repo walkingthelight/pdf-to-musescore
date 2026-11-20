@@ -23,6 +23,9 @@ Subcommands (NAME = work folder under paths.PDF_TO_MUSESCORE):
   text NAME [--lyrics on|off] [--chords on|off]   the text stage (on by default): lyrics into the spec, chord symbols into marks; writes text_report.md
   structure NAME [--apply-all]   re-read pickups, repeats, endings (applied) and meter / key / clef changes (reported) from Audiveris's sheet data
   queue           every score: state (active / parked / skipped / done), minutes, build rounds, measures still open
+  partial NAME [--reason ..] [--kinds pitch,rhythm,..] [--skip 1-21=WHY]   write what could be read and blank the rest (ADR 0012): flagged measures
+                  are skipped whole (measure rests plus a red note in the score saying where and why), the .mscz and changelog.md are written.
+                  Runs by itself when a score is parked, is over budget, or Audiveris exports nothing (vector PDFs: a blank skeleton).
   park NAME [--reason ..] / resume NAME [--minutes 30 --rounds 3]   set a score aside (work kept) / give it more budget
   batch PDF..  [--piano N]   init + build + check for each file with no eye-reading; prints what each one needs
   Budget (ADR 0008): 45 min since init, 6 build rounds, or overrides on over 25% of measures parks the score: build / render /
@@ -45,7 +48,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import re  # noqa: E402
-from scorekit import budget, builder, checks, fonts, omr, prep, render, review, spec, structure, text, triage  # noqa: E402
+from scorekit import budget, builder, checks, fonts, omr, partial, prep, render, review, spec, structure, text, triage  # noqa: E402
 import paths  # noqa: E402
 
 
@@ -95,7 +98,8 @@ def gate(name, force=False, count_round=False):
     over, reason = budget.evaluate(st, project["nmeas"] - len(project["skip_stacks"]), ov)
     if over:
         budget.park(w, st, reason)
-        sys.exit(f"BUDGET SPENT, {name} parked: {reason}. Work kept; open items in {w / 'PARKED.md'}. Move on to the next file. Nothing was changed.")
+        out = _try_partial(name, f"budget spent ({reason})")
+        sys.exit(f"BUDGET SPENT, {name} parked: {reason}. Work kept; open items in {w / 'PARKED.md'}. {out}Move on to the next file.")
     if count_round:
         st["rounds"] += 1
         budget.save(w, st)
@@ -125,11 +129,15 @@ def cmd_park(a):
     w = work(a.name)
     budget.park(w, budget.ensure(w), a.reason or "parked by hand")
     print(f"{a.name} parked; see {w / 'PARKED.md'}")
+    print(_try_partial(a.name, a.reason or "parked by hand").strip())
 
 
 def cmd_resume(a):
     w = work(a.name)
     st = budget.resume(w, budget.ensure(w), a.minutes, a.rounds)
+    project = load_project(a.name)
+    if project.pop("skipped", None):       # working on it again: the next build is a full one
+        (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
     print(f"{a.name} active again: +{a.minutes} min, +{a.rounds} rounds (now {budget.DEFAULTS['minutes'] + st['extra_minutes']} min / {budget.DEFAULTS['rounds'] + st['extra_rounds']} rounds)")
 
 
@@ -142,16 +150,20 @@ def cmd_batch(a):
         try:
             cmd_init(ns)
         except SystemExit as e:
-            summary.append((name, "skipped" if "SKIP" in str(e) else "error", str(e)[:80]))
+            summary.append((name, "error", str(e)[:80]))
             w = work(name)
             if w.exists() and not budget.load(w):
                 budget.start(w, state="skipped")
+            continue
+        if (work(name) / "project.json").exists() and load_project(name).get("skeleton"):
+            summary.append((name, "partial", "Audiveris exported nothing: blank skeleton written"))
             continue
         w = work(name)
         tri = json.loads((w / "triage.json").read_text(encoding="utf-8"))
         if tri["verdict"] == "skip":
             budget.park(w, budget.load(w), "; ".join(tri["reasons"]), state="skipped")
-            summary.append((name, "skipped", "; ".join(tri["reasons"])[:80]))
+            _try_partial(name, "; ".join(tri["reasons"]))
+            summary.append((name, "partial", "; ".join(tri["reasons"])[:80]))
             continue
         do_build(name)
         flags = do_check(name)
@@ -309,7 +321,7 @@ def cmd_init(a):
         xml_path, mxls = omr.run_audiveris(pdf, w / "audiveris", a.pages)
     except RuntimeError as e:
         (w / "triage.json").write_text(json.dumps({"verdict": "skip", "reasons": [str(e)], "profile": prof}, indent=1), encoding="utf-8")
-        sys.exit("SKIP: " + str(e))
+        return _skeleton_exit(a, w, prof, str(e))
     omr_dir = omr.unpack_omr(next((w / "audiveris").glob("*.omr")), w / "audiveris" / "omr")
     lay = omr.layout(omr_dir, pdf_widths(pdf))
     prof_name = a.font or prof["font_profile"]
@@ -322,7 +334,7 @@ def cmd_init(a):
         why = (f"Audiveris saw {stacks} bars but exported almost none: a system without a time signature (often a coda) "
                "can make it drop the rest. Crop that system off into Cropped_PDFs and run init again.")
         (w / "triage.json").write_text(json.dumps({"verdict": "skip", "reasons": [why], "profile": prof}, indent=1), encoding="utf-8")
-        sys.exit("SKIP: " + why)
+        return _skeleton_exit(a, w, prof, why)
     metrics = triage.analyze(xml_path, lay, log_text, a.piano, extra)
     kind, reasons = triage.verdict(prof, metrics)
     if prepared and kind == "skip":
@@ -482,10 +494,13 @@ def do_build(name):
     staves = [s["key"] for s in project["staves"]]
     n = spec.sanitize_slurs(sp, project["nmeas"] - len(project["skip_stacks"]), staves)
     project["nmeas"] = project["nmeas"] - len(project["skip_stacks"])
+    if project.get("skipped"):
+        project = dict(project, marks=partial.apply(project, sp, staves))
     (w / "spec_final.txt").write_text(spec.write_lines(sp, staves, project["nmeas"]), encoding="utf-8")
     tree = builder.build(project, sp)
     tree.write(w / "out.musicxml", encoding="UTF-8", xml_declaration=True)
-    print(f"built {project['nmeas']} measures; {len(touched)} override lines applied; {n} unmatched slur marks dropped")
+    print(f"built {project['nmeas']} measures; {len(touched)} override lines applied; {n} unmatched slur marks dropped"
+          + (f"; {len(project['skipped'])} measure(s) skipped whole" if project.get("skipped") else ""))
     return project
 
 
@@ -573,6 +588,8 @@ def do_check(name, glyphs=True):
         tf = review.tuplet_flags(sp, staves, stack_of, nscored, numerals)
         print(f"tuplets: {len(tf)} measure(s) where the printed '3' count differs")
         flags = review.merge(flags, tf)
+    skipped = {int(k) for k in project.get("skipped", {})}
+    flags = {n: m for n, m in flags.items() if n not in skipped}
     write_review_pack(name, project, lay, sp, staves, stack_of, flags)
     return flags
 
@@ -598,6 +615,77 @@ def cmd_render(a):
     out = render.to_mscz(w / "out.musicxml", w / (project["title"] + ".mscz"))
     pages = render.render_pages(out, w / "render")
     print(out, f"+ {len(pages)} page image(s) in {w}")
+
+def produce_partial(name, reason, kinds=partial.KINDS, explicit=None):
+    """Write what could be read (ADR 0012): flagged measures are skipped whole, the rest is kept, the score is converted and
+    a change log is written. Returns a one-line summary. Skeleton projects (Audiveris exported nothing) skip every measure."""
+    w = work(name)
+    project = load_project(name)
+    nmeas = project["nmeas"] - len(project["skip_stacks"])
+    unverified = []
+    if project.get("skeleton"):
+        skipped = partial.choose({}, whole_reason=reason, nmeas=nmeas)
+    else:
+        project["skipped"] = {}
+        (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
+        try:
+            do_build(name)
+            flags = do_check(name)
+            skipped = partial.choose(flags, kinds)
+            unverified = [n for n, m in flags.items() if n not in skipped and any(partial.kind_of(x) in partial.TEXT_KINDS for x in m)]
+        except Exception as e:      # the spec cannot even be built or checked: nothing in it can be trusted
+            skipped = partial.choose({}, whole_reason=f"{reason}; spec could not be built ({e})", nmeas=nmeas)
+    skipped.update(explicit or {})
+    project = load_project(name)
+    project["skipped"] = {str(n): r for n, r in sorted(skipped.items())}
+    (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
+    do_build(name)
+    # skipped staves are all rests: keep them visible so the score keeps the PDF's layout
+    style = render.DEFAULT_STYLE.replace("<hideEmptyStaves>1</hideEmptyStaves>", "<hideEmptyStaves>0</hideEmptyStaves>")
+    out = render.to_mscz(w / "out.musicxml", w / (project["title"] + ".mscz"), style)
+    render.render_pages(out, w / "render")
+    ctx = f"Why partial: {reason}." + "".join(" Note: " + n + "." for n in project.get("skeleton_notes", []))
+    (w / "changelog.md").write_text(partial.report(project["title"], nmeas, skipped, ctx, unverified), encoding="utf-8")
+    return f"Partial score written: {out} ({nmeas - len(skipped)}/{nmeas} measures kept, {len(skipped)} skipped whole; report in {w / 'changelog.md'}). "
+
+
+def _try_partial(name, reason):
+    try:
+        return produce_partial(name, reason)
+    except Exception as e:
+        return f"No partial score could be written ({e}). "
+
+
+def _skeleton_exit(a, w, prof, why):
+    """Audiveris gave nothing usable: on a vector PDF read just the layout (measure count, staves, meter, clefs, title) and write an
+    all-skipped score so the user still gets the right shape, header and a note saying why."""
+    try:
+        sk = partial.pdf_skeleton(w / "in.pdf", a.pages, fonts.profile(prof["font_profile"]) if prof.get("font_profile") else None)
+    except Exception as e:
+        sys.exit(f"SKIP: {why} (no partial score either: {e}). Nothing was written.")
+    n = sk["staves"]
+    parts = [{"id": f"S{i}", "name": f"Staff {i}", "abbr": f"S{i}", "program": 54} for i in range(1, n + 1)]
+    staves = [{"key": f"S{i}", "part": f"S{i}", "clef": c} for i, c in enumerate(sk["clefs"], 1)]
+    project = {"title": sk["title"] or a.name, "creators": [], "rights": "", "credits": [], "U": 12, "pages": a.pages, "piano_staves": 0,
+               "font": prof.get("font_profile"), "parts": parts, "staves": staves, "nmeas": sk["nmeas"], "skip_stacks": [],
+               "time": [[1, sk["time"] or [4, 4]]], "key": [[1, 0]], "cut_time": False, "clef_changes": {}, "barlines": {}, "marks": [],
+               "skeleton": True, "skeleton_notes": sk["notes"] + ["key signature not read: C major assumed"], "text": {"lyrics": False, "chords": False}}
+    (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
+    (w / "overrides.txt").write_text("# spec lines that replace a voice; `DELETE` removes one\n", encoding="utf-8")
+    (w / "spec_auto.txt").write_text("".join(f"m{m} S{i} v1: R\n" for m in range(1, sk["nmeas"] + 1) for i in range(1, n + 1)), encoding="utf-8")
+    budget.start(w, state="skipped")
+    apply_facts(a, w)
+    budget.park(w, budget.load(w), why, state="skipped")
+    print(_try_partial(a.name, why).strip())
+
+
+def cmd_partial(a):
+    explicit = {}
+    for item in a.skip or []:
+        rng, _, why = item.partition("=")
+        for n in partial.parse_ranges(rng):
+            explicit[n] = why or "skipped by hand"
+    print(produce_partial(a.name, a.reason or "requested", tuple(a.kinds.split(",")), explicit).strip())
 
 
 def cmd_crops(a):
@@ -657,6 +745,11 @@ def main(argv=None):
     q = sub.add_parser("park")
     q.add_argument("name")
     q.add_argument("--reason")
+    q = sub.add_parser("partial")
+    q.add_argument("name")
+    q.add_argument("--reason", help="why the score is partial (goes in the change log)")
+    q.add_argument("--kinds", default=",".join(partial.KINDS), help="check kinds that skip a measure (default all: structure,pitch,rhythm,tuplets)")
+    q.add_argument("--skip", action="append", metavar="RANGES=WHY", help="also skip these measures by hand, e.g. --skip '1-21=cover page art'")
     q = sub.add_parser("resume")
     q.add_argument("name")
     q.add_argument("--minutes", type=int, default=30)
@@ -706,6 +799,8 @@ def main(argv=None):
         cmd_queue(a)
     elif a.cmd == "park":
         cmd_park(a)
+    elif a.cmd == "partial":
+        cmd_partial(a)
     elif a.cmd == "resume":
         cmd_resume(a)
     elif a.cmd == "batch":

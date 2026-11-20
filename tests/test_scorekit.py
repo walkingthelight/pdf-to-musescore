@@ -393,3 +393,54 @@ class TextTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PartialTests(unittest.TestCase):
+    def test_kinds_and_reasons(self):
+        from scorekit import partial
+        self.assertEqual(partial.kind_of("pitch (PDF glyphs): m3 x"), "pitch")
+        self.assertEqual(partial.kind_of("voc: 2 note onset(s) in the score, 6 note-head column(s) on the page"), "rhythm")
+        self.assertEqual(partial.reason_of(["lyrics: 4 letters", "pitch (PDF glyphs): x"]), "pitch unclear vs the PDF")
+        self.assertEqual(partial.reason_of(["lyrics: 4 letters"]), "")
+
+    def test_choose_skips_only_note_problems_not_text_problems(self):
+        from scorekit import partial
+        flags = {2: ["lyrics: a"], 3: ["structure: m3 short bar"], 5: ["chords: x", "tuplets: 1 triplet group(s)"]}
+        self.assertEqual(sorted(partial.choose(flags)), [3, 5])
+        self.assertEqual(sorted(partial.choose(flags, kinds=("structure",))), [3])
+        self.assertEqual(partial.choose({}, whole_reason="no OMR", nmeas=3), {1: "no OMR", 2: "no OMR", 3: "no OMR"})
+
+    def test_ranges_and_runs(self):
+        from scorekit import partial
+        self.assertEqual(partial.parse_ranges("1-3, 7"), [1, 2, 3, 7])
+        self.assertEqual(partial.runs({1: "a", 2: "b", 3: "a", 5: "a"}), [(1, 3, "a; b"), (5, 5, "a")])
+        self.assertEqual(partial.label(5, 5, "x"), "SKIPPED m.5: x")
+        self.assertEqual(partial.label(1, 21, "x"), "SKIPPED mm. 1–21: x")
+        self.assertNotIn("/Users", partial.short("exported nothing; see /Users/x/audiveris.log"))
+
+    def test_apply_blanks_whole_measures_drops_marks_and_adds_red_note(self):
+        from scorekit import partial
+        sp = spec.read_lines("m1 A v1: C4/12\\nm1 B v1: C3/12\\nm2 A v1: D4/12\\nm2 B v1: D3/12".replace("\\n", "\n"))
+        project = {"skipped": {"1": "pitch unclear vs the PDF"}, "marks": [{"m": 1, "staff": "A", "kind": "chord", "text": "C"},
+                                                                        {"m": 2, "staff": "A", "kind": "chord", "text": "D"}]}
+        marks = partial.apply(project, sp, ["A", "B"])
+        self.assertEqual(sp[(1, "A")], {1: "R"})
+        self.assertEqual(sp[(1, "B")], {1: "R"})
+        self.assertEqual(sp[(2, "A")], {1: "D4/12"})
+        self.assertEqual([mk["text"] for mk in marks if mk["kind"] == "chord"], ["D"])
+        note = [mk for mk in marks if mk["kind"] == "words"][0]
+        self.assertEqual((note["m"], note["staff"], note["color"]), (1, "A", "#FF0000"))
+        self.assertIn("SKIPPED m.1", note["text"])
+
+    def test_red_words_reach_the_musicxml(self):
+        from scorekit import partial
+        project = {"title": "t", "U": 12, "nmeas": 1, "parts": [{"id": "P", "name": "P"}], "staves": [{"key": "A", "part": "P", "clef": "G"}],
+                   "time": [[1, [4, 4]]], "key": [[1, 0]], "marks": [{"m": 1, "staff": "A", "kind": "words", "text": "SKIPPED m.1: x", "color": "#FF0000"}]}
+        xml = ET.tostring(builder.build(project, {(1, "A"): {1: "R"}}).getroot(), encoding="unicode")
+        self.assertIn('color="#FF0000"', xml)
+
+    def test_report_counts_kept_and_skipped(self):
+        from scorekit import partial
+        text = partial.report("T", 10, {3: "x", 4: "x"}, "Why partial: budget.")
+        self.assertIn("8 of 10 measures", text)
+        self.assertIn("mm. 3–4: x", text)

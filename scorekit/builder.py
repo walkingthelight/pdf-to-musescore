@@ -231,6 +231,8 @@ def _mark(m, mk, stn):
             attrs["font-weight"] = "bold"
         if mk.get("italic"):
             attrs["font-style"] = "italic"
+        if mk.get("color"):
+            attrs["color"] = mk["color"]
         _sub(dt, "words", mk["text"], **attrs)
     elif kind == "dynamics":
         _sub(_sub(dt, "dynamics"), mk["name"])
