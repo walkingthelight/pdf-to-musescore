@@ -10,10 +10,12 @@ from pathlib import Path
 
 MSCORE = "/Applications/MuseScore 4.app/Contents/MacOS/mscore"
 
+# Standard style for every conversion (Carlos 2026-11-19: wider lyric spacing helps even when not strictly needed).
 DEFAULT_STYLE = """<?xml version="1.0" encoding="UTF-8"?>
 <museScore version="4.20"><Style>
 <hideEmptyStaves>1</hideEmptyStaves><dontHideStavesInFirstSystem>0</dontHideStavesInFirstSystem>
-<lyricsMinDistance>1.0</lyricsMinDistance></Style></museScore>
+<lyricsMinDistance>1.6</lyricsMinDistance><lyricsDashMinLength>0.4</lyricsDashMinLength>
+<lyricsPosBelow>3</lyricsPosBelow><minNoteDistance>1.4</minNoteDistance></Style></museScore>
 """
 
 
