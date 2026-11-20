@@ -11,3 +11,6 @@ _local_data/
 *.mxl
 *.musicxml
 *.omr
+
+# hand transcriptions contain full note-by-note score data
+manual_transcriptions/
