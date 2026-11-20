@@ -23,6 +23,8 @@ Subcommands (NAME = work folder under paths.PDF_TO_MUSESCORE):
   text NAME [--lyrics on|off] [--chords on|off]   the text stage (on by default): lyrics into the spec, chord symbols into marks; writes text_report.md
   structure NAME [--apply-all]   re-read pickups, repeats, endings (applied) and meter / key / clef changes (reported) from Audiveris's sheet data
   queue           every score: state (active / parked / skipped / done), minutes, build rounds, measures still open
+  quartet NAME sax|brass|chamber   TTBB instrument preset (cheat sheet): Smooth Sax Choir (default), Velvet Brass Choir, Chamber String & Reed
+                  Choir. init / batch take --quartet; 4 vocal staves get one instrument each, 2 staves get tenors / low voices.
   partial NAME [--reason ..] [--kinds pitch,rhythm,..] [--skip 1-21=WHY]   write what could be read and blank the rest (ADR 0012): flagged measures
                   are skipped whole (measure rests plus a red note in the score saying where and why), the .mscz and changelog.md are written.
                   Runs by itself when a score is parked, is over budget, or Audiveris exports nothing (vector PDFs: a blank skeleton).
@@ -48,7 +50,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import re  # noqa: E402
-from scorekit import budget, builder, checks, fonts, omr, partial, prep, render, review, spec, structure, text, triage  # noqa: E402
+from scorekit import budget, builder, checks, fonts, omr, partial, prep, quartets, render, review, spec, structure, text, triage  # noqa: E402
 import paths  # noqa: E402
 
 
@@ -146,7 +148,7 @@ def cmd_batch(a):
     summary = []
     for pdf in a.pdfs:
         name = Path(pdf).stem.replace(" ", "_")
-        ns = argparse.Namespace(name=name, pdf=pdf, pages=None, piano=a.piano, font=None)
+        ns = argparse.Namespace(name=name, pdf=pdf, pages=None, piano=a.piano, font=None, quartet=getattr(a, "quartet", None))
         try:
             cmd_init(ns)
         except SystemExit as e:
@@ -351,6 +353,7 @@ def cmd_init(a):
     voc_keys = omr.default_staff_names(most_vocal)
     staves = [{"key": k, "part": "V" + k, "clef": "G"} for k in voc_keys]
     parts = [{"id": "V" + k, "name": "Voice" if k == "VOICE" else k, "abbr": k, "program": 54} for k in voc_keys]
+    parts = quartets.assign(parts, [p["id"] for p in parts], getattr(a, "quartet", None))
     if a.piano:
         parts.append({"id": "PNO", "name": "Piano", "abbr": "Pno.", "program": 1})
         staves += [{"key": "RH", "part": "PNO", "clef": "G"}] + ([{"key": "LH", "part": "PNO", "clef": "F"}] if a.piano == 2 else [])
@@ -640,9 +643,7 @@ def produce_partial(name, reason, kinds=partial.KINDS, explicit=None):
     project["skipped"] = {str(n): r for n, r in sorted(skipped.items())}
     (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
     do_build(name)
-    # skipped staves are all rests: keep them visible so the score keeps the PDF's layout
-    style = render.DEFAULT_STYLE.replace("<hideEmptyStaves>1</hideEmptyStaves>", "<hideEmptyStaves>0</hideEmptyStaves>")
-    out = render.to_mscz(w / "out.musicxml", w / (project["title"] + ".mscz"), style)
+    out = render.to_mscz(w / "out.musicxml", w / (project["title"] + ".mscz"))
     render.render_pages(out, w / "render")
     ctx = f"Why partial: {reason}." + "".join(" Note: " + n + "." for n in project.get("skeleton_notes", []))
     (w / "changelog.md").write_text(partial.report(project["title"], nmeas, skipped, ctx, unverified), encoding="utf-8")
@@ -665,6 +666,7 @@ def _skeleton_exit(a, w, prof, why):
         sys.exit(f"SKIP: {why} (no partial score either: {e}). Nothing was written.")
     n = sk["staves"]
     parts = [{"id": f"S{i}", "name": f"Staff {i}", "abbr": f"S{i}", "program": 54} for i in range(1, n + 1)]
+    parts = quartets.assign(parts, [p["id"] for p in parts], getattr(a, "quartet", None))
     staves = [{"key": f"S{i}", "part": f"S{i}", "clef": c} for i, c in enumerate(sk["clefs"], 1)]
     project = {"title": sk["title"] or a.name, "creators": [], "rights": "", "credits": [], "U": 12, "pages": a.pages, "piano_staves": 0,
                "font": prof.get("font_profile"), "parts": parts, "staves": staves, "nmeas": sk["nmeas"], "skip_stacks": [],
@@ -677,6 +679,18 @@ def _skeleton_exit(a, w, prof, why):
     apply_facts(a, w)
     budget.park(w, budget.load(w), why, state="skipped")
     print(_try_partial(a.name, why).strip())
+
+
+def cmd_quartet(a):
+    try:
+        key = quartets.resolve(a.which)
+    except ValueError as e:
+        sys.exit(str(e))
+    w = work(a.name)
+    project = load_project(a.name)
+    project["parts"] = quartets.assign(project["parts"], [p["id"] for p in project["parts"] if p["id"] != "PNO"], key)
+    (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
+    print(f"{a.name}: {quartets.PRESETS[key]['title']} ->", "; ".join(f"{p['name']} (program {p['program']})" for p in project["parts"]), "\nRebuild with: build / render")
 
 
 def cmd_partial(a):
@@ -719,6 +733,7 @@ def main(argv=None):
     p.add_argument("pdf")
     p.add_argument("--pages")
     p.add_argument("--piano", type=int, default=2, choices=(0, 1, 2), help="piano staves at the bottom of each system")
+    p.add_argument("--quartet", help="TTBB instrument preset: sax (default: Smooth Sax Choir), brass (Velvet Brass Choir) or chamber (Chamber String & Reed Choir)")
     p.add_argument("--font")
     p.add_argument("--prep", choices=("auto", "off"), default="auto", help="scans: straighten/crop/copy the header onto every system")
     p.add_argument("--key", help="key signature you read off the page: G, Bb, 'E minor', or sharps (+) / flats (-)")
@@ -745,6 +760,9 @@ def main(argv=None):
     q = sub.add_parser("park")
     q.add_argument("name")
     q.add_argument("--reason")
+    q = sub.add_parser("quartet")
+    q.add_argument("name")
+    q.add_argument("which", help="sax | brass | chamber")
     q = sub.add_parser("partial")
     q.add_argument("name")
     q.add_argument("--reason", help="why the score is partial (goes in the change log)")
@@ -757,6 +775,7 @@ def main(argv=None):
     q = sub.add_parser("batch")
     q.add_argument("pdfs", nargs="+")
     q.add_argument("--piano", type=int, default=2, choices=(0, 1, 2))
+    q.add_argument("--quartet", help="TTBB instrument preset for every file (default sax)")
     p = sub.add_parser("triage")
     p.add_argument("name")
     p.add_argument("--redo", action="store_true", help="recompute the verdict from the saved Audiveris output")
@@ -799,6 +818,8 @@ def main(argv=None):
         cmd_queue(a)
     elif a.cmd == "park":
         cmd_park(a)
+    elif a.cmd == "quartet":
+        cmd_quartet(a)
     elif a.cmd == "partial":
         cmd_partial(a)
     elif a.cmd == "resume":

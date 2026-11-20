@@ -444,3 +444,36 @@ class PartialTests(unittest.TestCase):
         text = partial.report("T", 10, {3: "x", 4: "x"}, "Why partial: budget.")
         self.assertIn("8 of 10 measures", text)
         self.assertIn("mm. 3–4: x", text)
+
+
+class QuartetTests(unittest.TestCase):
+    def parts(self, n):
+        return [{"id": f"P{i}", "name": "Voice", "abbr": "V", "program": 54} for i in range(n)]
+
+    def test_default_is_smooth_sax_and_names_resolve(self):
+        from scorekit import quartets
+        self.assertEqual(quartets.resolve(None), "sax")
+        self.assertEqual(quartets.resolve("Smooth Sax Choir"), "sax")
+        self.assertEqual(quartets.resolve("velvet"), "brass")
+        self.assertEqual(quartets.resolve("Chamber String & Reed Choir"), "chamber")
+        with self.assertRaises(ValueError):
+            quartets.resolve("kazoo")
+
+    def test_four_staves_get_one_instrument_each(self):
+        from scorekit import quartets
+        ps = quartets.assign(self.parts(4), ["P0", "P1", "P2", "P3"])
+        self.assertEqual([p["name"] for p in ps], ["Alto Sax", "Tenor Sax 1", "Tenor Sax 2", "Baritone Sax"])
+        self.assertEqual([p["program"] for p in ps], [66, 67, 67, 68])
+
+    def test_two_staves_pair_the_voices_and_other_counts_stay_voice(self):
+        from scorekit import quartets
+        ps = quartets.assign(self.parts(2), ["P0", "P1"], "chamber")
+        self.assertEqual([p["name"] for p in ps], ["Viola / Viola Section", "Bassoon / Cello"])
+        self.assertEqual([p["program"] for p in ps], [42, 43])
+        self.assertEqual(quartets.assign(self.parts(3), ["P0", "P1", "P2"]), self.parts(3))
+
+    def test_standard_style_hides_empty_staves_and_makes_multimeasure_rests_from_two(self):
+        from scorekit import render
+        self.assertIn("<hideEmptyStaves>1</hideEmptyStaves>", render.DEFAULT_STYLE)
+        self.assertIn("<createMultiMeasureRests>1</createMultiMeasureRests>", render.DEFAULT_STYLE)
+        self.assertIn("<minEmptyMeasures>2</minEmptyMeasures>", render.DEFAULT_STYLE)
