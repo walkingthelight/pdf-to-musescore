@@ -16,6 +16,7 @@ python3 p2m.py build Chandelier
 python3 p2m.py check Chandelier                # writes review.html
 python3 p2m.py render Chandelier
 python3 p2m.py deliver Chandelier --as "Chandelier"
+python3 p2m.py partial Chandelier            # what could be read; unclear measures skipped whole, with red notes saying why
 ```
 
 `python3 p2m.py --help` lists every subcommand; the module docstring in `p2m.py` describes each one.
@@ -37,7 +38,7 @@ The tests use synthetic pages and specs; they need no PDFs, Audiveris or MuseSco
 
 ## Design
 
-The decision records in `docs/decisions/` (0005 to 0011) explain the pipeline: spec format, triage, review pack, work
-budget, structure layer, text stage and fakebook-scan prep.
+The decision records in `docs/decisions/` (0005 to 0012) explain the pipeline: spec format, triage, review pack, work
+budget, structure layer, text stage, fakebook-scan prep and partial output.
 
 Split out of the Personal Archaeology scripts repo with its history preserved.
