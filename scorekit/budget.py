@@ -9,7 +9,8 @@ import json
 import time
 from pathlib import Path
 
-DEFAULTS = {"minutes": 45, "rounds": 6, "override_frac": 0.25}
+DEFAULTS = {"minutes": 20, "rounds": 6, "override_frac": 0.25}
+IDLE_CAP = 10 * 60          # seconds: a gap between two commands counts as work time up to this much (overnight is not work)
 
 
 def load(w):
@@ -22,7 +23,8 @@ def save(w, st):
 
 
 def start(w, now=None, state="active"):
-    st = {"state": state, "started": now if now is not None else time.time(), "rounds": 0, "extra_minutes": 0, "extra_rounds": 0,
+    now = now if now is not None else time.time()
+    st = {"state": state, "started": now, "work_s": 0.0, "last_touch": now, "rounds": 0, "extra_minutes": 0, "extra_rounds": 0,
           "reason": "", "flagged": {}, "flagged_from": ""}
     save(w, st)
     return st
@@ -33,8 +35,25 @@ def ensure(w, now=None):
     return load(w) or start(w, now)
 
 
+def touch(w, st, now=None):
+    """Called at the start of each gated command: add the time since the last command to the work clock, capped at IDLE_CAP.
+    A status written before this clock existed (no work_s) restarts from zero at first use: its wall-clock started time was
+    counting idle hours, not work (ADR 0008 amendment 2026-11-24)."""
+    now = now if now is not None else time.time()
+    if "work_s" not in st:
+        st["work_s"] = 0.0
+    else:
+        st["work_s"] += min(max(now - st.get("last_touch", now), 0.0), IDLE_CAP)
+    st["last_touch"] = now
+    save(w, st)
+    return st
+
+
 def minutes_used(st, now=None):
-    return ((now if now is not None else time.time()) - st["started"]) / 60
+    now = now if now is not None else time.time()
+    if "work_s" in st:
+        return (st["work_s"] + min(max(now - st.get("last_touch", now), 0.0), IDLE_CAP)) / 60
+    return (now - st["started"]) / 60              # legacy status (pure functions / old tests): wall clock
 
 
 def evaluate(st, nmeas, n_override_measures, now=None, limits=DEFAULTS):
