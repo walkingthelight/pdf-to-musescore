@@ -23,6 +23,9 @@ python3 p2m.py partial Chandelier            # what could be read; unclear measu
 
 `python3 p2m.py --help` lists every subcommand; the module docstring in `p2m.py` describes each one.
 
+## Order of work and budget
+A score gets 20 minutes (ADR 0008). Do the music first (skip unreadable measures), then repair the skipped measures, then lyrics/chords; at 20 minutes the score is written from what has been read.
+
 ## Setup
 
 - Python 3.14: `pip install -r requirements.txt`

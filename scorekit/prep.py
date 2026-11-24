@@ -32,6 +32,9 @@ GAP_SPREAD = 1.6            # single-melody pages: the biggest gap between stave
 MISSING_SHARE = 0.4         # fakebook pattern: at least this share of the systems have no clef (a missed clef or two does not count)
 CLEF_HEIGHT = 6.0           # a clef is one connected shape at least this many interlines tall...
 CLEF_REACH = 0.8            # ...and sticking out this many interlines above the top line and below the bottom line
+HALFTONE_PINHOLES = 2.0     # dithered scan: at least this many tiny enclosed white holes per 1000 ink pixels (clean scans: under 1)
+PINHOLE_AREA = 12           # a white region this small (pixels) and enclosed by ink is a halftone pinhole, not a letter's counter
+SPECK_AREA = 12             # after closing, ink blobs smaller than this many pixels are scanner dust
 DECOR_DENSITY = 1.6         # a "staff" this many times inkier than the median is title lettering on ruled lines, not a staff
 
 
@@ -121,6 +124,53 @@ def deskew(gray, angle):
     if abs(angle) < 0.02:
         return gray
     return ndimage.rotate(gray, angle, reshape=False, order=1, cval=255).astype(np.uint8)
+
+
+# ---------------------------------------------------------------- halftone cleanup
+def pinhole_density(gray):
+    """Tiny enclosed white holes per 1000 ink pixels. Halftone-dithered scans (beams and note heads made of dots, as in the
+    Dover "First Book of Christmas Songs": 4-27) score far above clean scans and vector pages (about 1 or less)."""
+    ink = gray < 128
+    n_ink = int(ink.sum())
+    if n_ink == 0:
+        return 0.0
+    lab, n = ndimage.label(~ink)
+    if n == 0:
+        return 0.0
+    sizes = ndimage.sum(~ink, lab, range(1, n + 1))
+    edge = set(np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]])).tolist())
+    holes = sum(1 for i, sz in enumerate(sizes) if sz <= PINHOLE_AREA and (i + 1) not in edge)
+    return holes / n_ink * 1000.0
+
+
+def is_halftone(gray):
+    return pinhole_density(gray) >= HALFTONE_PINHOLES
+
+
+def declutter(gray):
+    """Fill halftone dots (3x3 closing) so beams and note heads are solid, then drop specks. Staff lines, stems and bar lines
+    keep their thickness. Returns a uint8 page, 0 = ink, 255 = paper."""
+    ink = gray < 128
+    closed = ndimage.binary_closing(ink, np.ones((3, 3), bool))
+    lab, n = ndimage.label(closed)
+    if n:
+        sizes = ndimage.sum(closed, lab, range(1, n + 1))
+        closed = np.isin(lab, np.nonzero(sizes >= SPECK_AREA)[0] + 1)
+    return np.where(closed, 0, 255).astype(np.uint8)
+
+
+def clean_halftone(pdf, out_pdf, dpi=300):
+    """If the scan is halftone-dithered (most inked pages are), write every page cleaned to out_pdf and return
+    {"status": "ok", "pages": [(page, density)...]}; otherwise write nothing and return {"status": "nothing", ...}."""
+    pages = rasterise(pdf, dpi)
+    dens = [(n, pinhole_density(g), int((g < 128).sum())) for n, g in pages]
+    inked = [d for d in dens if d[2] > 20000]               # ignore blank and near-blank pages
+    report = [(n, round(d, 2)) for n, d, _ in dens]
+    if not inked or sum(1 for _, d, _ in inked if d >= HALFTONE_PINHOLES) * 2 < len(inked):
+        return {"status": "nothing", "pages": report}
+    imgs = [Image.fromarray(declutter(g)).convert("1") for _, g in pages]
+    imgs[0].save(out_pdf, save_all=True, append_images=imgs[1:], resolution=float(dpi))
+    return {"status": "ok", "pages": report}
 
 
 # ---------------------------------------------------------------- staves

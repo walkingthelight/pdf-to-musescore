@@ -10,6 +10,8 @@ Subcommands (NAME = work folder under paths.PDF_TO_MUSESCORE):
                   pages print them once), when the pages look like that; the prepared pages become in.pdf and the original is kept as
                   in_original.pdf. If the header cannot be read it stops and asks: answer with --key / --time (pitches are then read by eye).
                   --key / --time / --pickup record facts you give and override what Audiveris read.
+                  --clean auto|off (default auto): on halftone-dithered scans (beams and note heads made of dots) fill the dots first
+                  (scorekit/prep.py, ADR 0015); the scan is kept as in_scan.pdf.
   prep PDF [--out FILE]   preview that step: per page, the staves found, which have a clef, and (with --out) write the prepared PDF
   triage NAME     re-print the verdict from triage.json
   build NAME      spec_auto.txt + overrides.txt -> spec_final.txt, out.musicxml; runs the structure checks
@@ -34,7 +36,7 @@ Subcommands (NAME = work folder under paths.PDF_TO_MUSESCORE):
                   (partial.MIN_KEPT) or no score is written, only a changelog.md saying why.
   park NAME [--reason ..] / resume NAME [--minutes 30 --rounds 3]   set a score aside (work kept) / give it more budget
   batch PDF..  [--piano N]   init + build + check for each file with no eye-reading; prints what each one needs
-  Budget (ADR 0008): 45 min since init, 6 build rounds, or overrides on over 25% of measures parks the score: build / render /
+  Budget (ADR 0008): 20 min since init, 6 build rounds, or overrides on over 25% of measures parks the score: build / render /
   deliver then refuse (--force overrides) and PARKED.md lists the open measures.
   deliver NAME --as "File name"   copy the .mscz and NAME/changelog.md into My Scores (never overwrites)
 Edit project.json (meter/key/clef maps, repeats, marks, skip_stacks) and overrides.txt (spec lines that replace a voice;
@@ -92,6 +94,12 @@ def system_of(layout, n):
     raise KeyError(n)
 
 
+def pencils_down_deliverable(state, score_exists, log_exists):
+    """ADR 0008 amendment 2026-11-24: a score the budget parked ("pencils down") is deliverable once its .mscz and change log
+    are written. Triage-skipped, still-active and done scores keep the normal gate."""
+    return state == "parked" and bool(score_exists) and bool(log_exists)
+
+
 def gate(name, force=False, count_round=False):
     """Stop (exit 2) when the score is parked or its budget is spent. The work folder is kept either way."""
     w = work(name)
@@ -100,6 +108,7 @@ def gate(name, force=False, count_round=False):
         return st
     if st["state"] in ("parked", "skipped", "done") and st["state"] != "active":
         sys.exit(f"{name} is {st['state']}: {st['reason']} (see {w / 'PARKED.md'}). `resume {name}` to continue or pass --force for this step. Nothing was changed.")
+    st = budget.touch(w, st)
     project = load_project(name)
     ov = budget.count_override_measures((w / "overrides.txt").read_text(encoding="utf-8")) if (w / "overrides.txt").exists() else 0
     over, reason = budget.evaluate(st, project["nmeas"] - len(project["skip_stacks"]), ov)
@@ -153,7 +162,8 @@ def cmd_batch(a):
     summary = []
     for pdf in a.pdfs:
         name = Path(pdf).stem.replace(" ", "_")
-        ns = argparse.Namespace(name=name, pdf=pdf, pages=None, piano=a.piano, font=None, quartet=getattr(a, "quartet", None))
+        ns = argparse.Namespace(name=name, pdf=pdf, pages=None, piano=a.piano, font=None, quartet=getattr(a, "quartet", None),
+                                prep=getattr(a, "prep", "auto"), clean=getattr(a, "clean", "auto"))
         try:
             cmd_init(ns)
         except SystemExit as e:
@@ -326,6 +336,13 @@ def cmd_init(a):
     shutil.copy(a.pdf, pdf)
     a.pages = pages
     prepared = False
+    if getattr(a, "clean", "auto") != "off" and prof["kind"] == "scan":
+        res = prep.clean_halftone(pdf, w / "in_clean.pdf")
+        if res["status"] == "ok":
+            shutil.copy(pdf, w / "in_scan.pdf")
+            shutil.move(str(w / "in_clean.pdf"), str(pdf))
+            a.pdf = str(pdf)                                # later steps read the cleaned pages; the scan is kept as in_scan.pdf
+            print("CLEAN halftone-dithered scan: filled the dots in beams and note heads (original kept as in_scan.pdf)")
     if getattr(a, "prep", "auto") != "off" and prof["kind"] == "scan":
         prepared = run_prep(a, w, pdf)
     try:
@@ -771,6 +788,20 @@ def cmd_render(a):
     pages = render.render_pages(out, w / "render")
     print(out, f"+ {len(pages)} page image(s) in {w}")
 
+def bar_length_ok(project, m, total, U):
+    """Does a bar of `total` grid units fit measure m? A full bar always does; a pickup measure (project["pickups"]) may be the
+    recorded pickup_beats long, or, when that was not recorded, any shorter length."""
+    ts = [x for x in project["time"] if x[0] <= m]
+    b, bt = (ts[-1][1] if ts else [4, 4])
+    full = b * 4 * U // bt
+    if total == full:
+        return True
+    if m in project.get("pickups", []):
+        beats = project.get("pickup_beats")
+        return total == int(round(beats * 4 * U / bt)) if beats else 0 < total < full
+    return False
+
+
 def unbuildable_measures(name):
     """{measure: reason} for measures whose spec cannot be built: an unreadable token, a duration that is not a note value, or a bar that
     does not add up to the meter. These are skipped whole before the build (ADR 0012), so one bad bar cannot sink the score."""
@@ -791,9 +822,7 @@ def unbuildable_measures(name):
                     continue
                 for x in tk:
                     grid.note_type(x.dur, x.triplet, U)
-                ts = [x for x in project["time"] if x[0] <= m]
-                b, bt = (ts[-1][1] if ts else [4, 4])
-                if spec.total(tk, U) != b * 4 * U // bt:
+                if not bar_length_ok(project, m, spec.total(tk, U), U):
                     bad.setdefault(m, "bar length does not match the meter")
             except ValueError:
                 bad.setdefault(m, "unreadable note value")
@@ -927,6 +956,7 @@ def main(argv=None):
     p.add_argument("--quartet", help="TTBB instrument preset: sax (default: Smooth Sax Choir), brass (Velvet Brass Choir) or chamber (Chamber String & Reed Choir)")
     p.add_argument("--font")
     p.add_argument("--prep", choices=("auto", "off"), default="auto", help="scans: straighten/crop/copy the header onto every system")
+    p.add_argument("--clean", choices=("auto", "off"), default="auto", help="scans: fill halftone dots in beams and note heads before Audiveris")
     p.add_argument("--key", help="key signature you read off the page: G, Bb, 'E minor', or sharps (+) / flats (-)")
     p.add_argument("--time", help="time signature: 4/4, 6/8, C (common time) or cut")
     p.add_argument("--pickup", type=float, help="length of the opening pickup measure in beats")
@@ -968,6 +998,8 @@ def main(argv=None):
     q.add_argument("pdfs", nargs="+")
     q.add_argument("--piano", type=int, default=2, choices=(0, 1, 2))
     q.add_argument("--quartet", help="TTBB instrument preset for every file (default sax)")
+    q.add_argument("--prep", choices=("auto", "off"), default="auto", help="scans: fakebook header prep (off for books whose systems all carry a clef)")
+    q.add_argument("--clean", choices=("auto", "off"), default="auto", help="scans: fill halftone dots first")
     p = sub.add_parser("triage")
     p.add_argument("name")
     p.add_argument("--redo", action="store_true", help="recompute the verdict from the saved Audiveris output")
@@ -1023,7 +1055,11 @@ def main(argv=None):
     elif a.cmd == "crops":
         cmd_crops(a)
     elif a.cmd == "deliver":
-        gate(a.name, a.force)
+        w = work(a.name)
+        st = budget.ensure(w)
+        proj = load_project(a.name)
+        if not pencils_down_deliverable(st.get("state"), (w / (proj["title"] + ".mscz")).exists(), (w / "changelog.md").exists()):
+            gate(a.name, a.force)
         cmd_deliver(a)
         w = work(a.name)
         st = budget.ensure(w)

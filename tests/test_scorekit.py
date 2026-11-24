@@ -273,7 +273,7 @@ class BudgetTests(unittest.TestCase):
     def test_evaluate_limits(self):
         st = {"started": 0, "rounds": 0}
         self.assertEqual(budget.evaluate(st, 50, 3, now=10 * 60), (False, ""))
-        self.assertTrue(budget.evaluate(st, 50, 3, now=46 * 60)[0])
+        self.assertTrue(budget.evaluate(st, 50, 3, now=21 * 60)[0])
         self.assertTrue(budget.evaluate({"started": 0, "rounds": 6}, 50, 3, now=60)[0])
         self.assertTrue(budget.evaluate(st, 40, 11, now=60)[0])       # 27% of measures overridden
         self.assertFalse(budget.evaluate(st, 40, 10, now=60)[0])      # exactly 25%
@@ -289,6 +289,24 @@ class BudgetTests(unittest.TestCase):
             budget.resume(d, budget.load(d), 30, 3)
             self.assertEqual(budget.load(d)["state"], "active")
             self.assertFalse((Path(d) / "PARKED.md").exists())
+
+    def test_work_clock_ignores_idle_hours(self):
+        with tempfile.TemporaryDirectory() as d:
+            st = budget.start(d, now=0)
+            for t in (60, 120):                                  # two commands a minute apart: 2 min of work
+                st = budget.touch(d, st, now=t)
+            self.assertAlmostEqual(budget.minutes_used(st, now=120), 2.0)
+            st = budget.touch(d, st, now=120 + 18 * 3600)        # back after 18 hours: counts as the cap, not 1080 min
+            self.assertAlmostEqual(st["work_s"] / 60, 2.0 + budget.IDLE_CAP / 60)
+            self.assertFalse(budget.evaluate(st, 50, 0, now=st["last_touch"])[0])
+
+    def test_old_status_restarts_clock_at_first_touch(self):
+        with tempfile.TemporaryDirectory() as d:
+            st = {"state": "active", "started": 0, "rounds": 0}      # written before work_s existed, long ago
+            self.assertTrue(budget.evaluate(st, 50, 0, now=1076 * 60)[0])
+            st = budget.touch(d, st, now=1076 * 60)
+            self.assertEqual(budget.minutes_used(st, now=1076 * 60), 0.0)
+            self.assertFalse(budget.evaluate(st, 50, 0, now=1076 * 60)[0])
 
     def test_count_override_measures(self):
         self.assertEqual(budget.count_override_measures("# c\nm3 V v1: C4/48\nm3 V v2: DELETE\nm9 V v1: R\n"), 2)
