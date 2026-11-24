@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scorekit import budget, builder, checks, grid, omr, review, spec, structure, text, triage  # noqa: E402
+from scorekit import budget, builder, checks, grid, lyrics, omr, review, spec, structure, text, triage  # noqa: E402
 
 PROJECT = {"title": "T", "nmeas": 3, "parts": [{"id": "P1", "name": "Voice"}, {"id": "P2", "name": "Piano"}],
            "staves": [{"key": "V", "part": "P1", "clef": "G"}, {"key": "RH", "part": "P2", "clef": "G"}, {"key": "LH", "part": "P2", "clef": "F"}],
@@ -349,6 +349,75 @@ class StructureTests(unittest.TestCase):
     def test_phantom_stack_shifts_score_numbers(self):
         prop = structure.to_project({1: {}, 2: {}, 3: {"repeat": "RIGHT"}}, [], {"skip_stacks": [2], "staves": []})
         self.assertIn("2", prop["barlines"])
+
+
+class LyricProofTests(unittest.TestCase):
+    SP = "m1 V v1: C4/24:Silver-|Si D4/24:-ver C4/24:bells D4/24:ring\nm2 V v1: C4/24:i E4/24:ring-_ F4/24:-ing\n"
+
+    def seqs(self, text_=None):
+        sp = spec.read_lines(text_ or self.SP)
+        return sp, lyrics.sequences(sp, ["V"], 2)
+
+    def test_split_and_join_keep_markers(self):
+        self.assertEqual(lyrics.split_syllable("-ver-_")[:4], (True, "ver", True, True))
+        self.assertEqual(lyrics.join_syllable(True, "ver,", False, False), "-ver,")
+
+    def test_rule_flags_catch_case_and_punctuation_faults(self):
+        sp, seqs = self.seqs("m1 V v1: C4/24:Go. D4/24:home C4/24:i E4/24:sILver F4/24:a,b G4/24:x,,\nm2 V v1: R\n")
+        msgs = " | ".join(m for _, m in lyrics.rule_flags(seqs[("V", 1)]))
+        self.assertIn("lower case after", msgs)
+        self.assertIn("pronoun I", msgs)
+        self.assertIn("capital inside", msgs)
+        self.assertIn("punctuation inside", msgs)
+        self.assertIn("doubled punctuation", msgs)
+        sp2, seqs2 = self.seqs("m1 V v1: C4/24:I\u2018m\nm2 V v1: R\n")
+        self.assertIn("opening quote", lyrics.rule_flags(seqs2[("V", 1)])[0][1])
+
+    def test_clean_lyrics_raise_no_flags(self):
+        sp, seqs = self.seqs("m1 V v1: C4/24:I D4/24:hear- C4/24:-ing E4/24:\"Bells,\" F4/24:don't G4/24:go.\nm2 V v1: R\n")
+        self.assertEqual(lyrics.rule_flags(seqs[("V", 1)]), [])
+
+    def test_text_layer_supplies_exact_case_and_punctuation(self):
+        sp, seqs = self.seqs("m1 V v1: C4/24:Sil- D4/24:-ver C4/24:bells D4/24:ring\nm2 V v1: C4/24:i E4/24:ring F4/24:Home\n")
+        printed = {1: [["Sil-", "ver", "Bells,", "ring,", "I", "ring", "home."]]}
+        fixes, notes = lyrics.text_layer_fixes(seqs, lambda n: 1, printed)
+        self.assertEqual(notes, [])
+        self.assertEqual([(f[0], f[3], f[4]) for f in fixes], [(1, 3, "Bells,"), (1, 4, "ring,"), (2, 1, "I"), (2, 3, "home.")])
+
+    def test_text_layer_reports_lines_whose_letters_differ(self):
+        sp, seqs = self.seqs("m1 V v1: C4/24:Sil- D4/24:-ver C4/24:hells D4/24:ring\nm2 V v1: R\n")
+        fixes, notes = lyrics.text_layer_fixes(seqs, lambda n: 1, {1: [["Sil-", "ver", "Bells", "ring"]]})
+        self.assertEqual(fixes, [])
+        self.assertIn("letters differ", notes[0])
+
+    def test_pdf_stream_glues_hyphenated_words(self):
+        self.assertEqual(lyrics.pdf_stream(["Sil-", "ver", "Bells,", "ring-", "-ing"]), "Silver Bells, ringing")
+        self.assertEqual(lyrics.pdf_stream(["I'm", "dream", "-", "ing", "ev", "-", "'ry", "dream-ing"]), "I'm dreaming ev'ry dreaming")
+        self.assertEqual(lyrics.pdf_stream(["I'm", "dream", "-", "ing", "ev", "-", "'ry", "dream-ing"]), "I'm dreaming ev'ry dreaming")
+
+    def test_fixes_survive_in_the_spec_and_keep_hyphens(self):
+        sp, _ = self.seqs("m1 V v1: C4/24:Sil- D4/24:-ver C4/24:bells D4/24:ring\nm2 V v1: R\n")
+        problems = lyrics.apply_fixes(sp, ["V"], 2, "m1 L1 n2: ver,\nm1 L1 n3: Bells\n")
+        self.assertEqual(problems, [])
+        self.assertEqual(sp[(1, "V")][1], "C4/24:Sil- D4/24:-ver, C4/24:Bells D4/24:ring")
+
+    def test_whole_measure_fix_and_bad_fixes_are_reported(self):
+        sp, _ = self.seqs("m1 V v1: C4/24:Sil- D4/24:-ver C4/24:bells D4/24:ring\nm2 V v1: R\n")
+        self.assertEqual(lyrics.apply_fixes(sp, ["V"], 2, "m1 L1: Sil- ver Bells, ring."), [])
+        self.assertEqual(sp[(1, "V")][1], "C4/24:Sil- D4/24:-ver C4/24:Bells, D4/24:ring.")
+        bad = lyrics.apply_fixes(sp, ["V"], 2, "m1 L1: too few\nm1 L1 n9: x\nm2 L1 n1: x")
+        self.assertEqual(len(bad), 3)
+
+    def test_second_verse_and_two_staves(self):
+        sp = spec.read_lines("m1 T v1: C4/24:a|b D4/24:c|d\nm1 B v1: C3/24:a|b D3/24:c|d\n")
+        self.assertEqual(sorted(lyrics.sequences(sp, ["T", "B"], 1)), [("B", 1), ("B", 2), ("T", 1), ("T", 2)])
+        problems = lyrics.apply_fixes(sp, ["T", "B"], 1, "m1 L2 n1: B\nm1 T L2 n2: D\n")
+        self.assertEqual(len(problems), 1)                          # the first line is ambiguous: two staves sing verse 2
+        self.assertEqual(sp[(1, "T")][1], "C4/24:a|b D4/24:c|D")
+
+    def test_parse_fixes_rejects_garbage(self):
+        with self.assertRaises(ValueError):
+            lyrics.parse_fixes("m1 something odd")
 
 
 class TextTests(unittest.TestCase):
