@@ -65,3 +65,26 @@ def measure_crops(pdf, layout, out_png, measures, dpi=170, pad=(40, 30)):
         x += i.width + 10
     out.save(out_png)
     return Path(out_png)
+
+
+def system_crop(pdf, layout, out_png, first_stack, dpi=130, pad=(30, 30)):
+    """One image of the whole PDF system that starts at stack `first_stack` (for the lyric proof sheet); None when there is no such system."""
+    from PIL import Image
+    for pg in layout:
+        for sysm in pg["systems"]:
+            if sysm["first_stack"] != first_stack:
+                continue
+            tmp = Path(out_png).with_suffix(f".p{pg['page']}")
+            subprocess.run(["pdftoppm", "-r", str(dpi), "-f", str(pg["page"]), "-l", str(pg["page"]), "-png", str(pdf), str(tmp)], capture_output=True)
+            files = sorted(Path(tmp).parent.glob(tmp.name + "*.png"))
+            if not files:
+                return None
+            im = Image.open(files[0]).convert("RGB")
+            for f in files:
+                f.unlink()
+            k = pg["width_ratio"] * dpi / 72
+            y0, y1 = sysm["y"]
+            im.crop((max(0, int(sysm["stacks"][0][0] * k) - 6), max(0, int(y0 * k) - pad[0] * 2), int(sysm["stacks"][-1][1] * k) + 6,
+                     int(y1 * k) + pad[1] * 3)).save(out_png)
+            return Path(out_png)
+    return None

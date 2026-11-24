@@ -21,6 +21,9 @@ Subcommands (NAME = work folder under paths.PDF_TO_MUSESCORE):
                   stacked into NAME/strips/strips_NN.png (single-melody lead sheets; for reading a whole page by eye)
   (check also writes review.html: the PDF crop and spec text of every flagged measure, so only those need reading by eye)
   text NAME [--lyrics on|off] [--chords on|off]   the text stage (on by default): lyrics into the spec, chord symbols into marks; writes text_report.md
+  lyrics NAME   proofread the captured lyrics (capitalization, punctuation): text-layer fixes for vector PDFs into lyric_fixes_auto.txt,
+                rule checks, and lyrics_proof.html (PDF crop of each system above the captured lines; read it, a scan has no other check).
+                Your corrections go in lyric_fixes.txt (`m12 L1 n2: Bells,`) and survive every rebuild (ADR 0014)
   structure NAME [--apply-all]   re-read pickups, repeats, endings (applied) and meter / key / clef changes (reported) from Audiveris's sheet data
   queue           every score: state (active / parked / skipped / done), minutes, build rounds, measures still open
   quartet NAME sax|brass|chamber   TTBB instrument preset (cheat sheet): Smooth Sax Choir (default), Velvet Brass Choir, Chamber String & Reed
@@ -52,7 +55,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import re  # noqa: E402
-from scorekit import align, budget, builder, checks, fonts, grid, omr, partial, prep, quartets, render, review, spec, structure, text, triage  # noqa: E402
+from scorekit import align, budget, builder, checks, fonts, grid, lyrics, omr, partial, prep, quartets, render, review, spec, structure, text, triage  # noqa: E402
 import paths  # noqa: E402
 
 
@@ -408,6 +411,10 @@ def cmd_init(a):
     budget.start(w, state="skipped" if kind == "skip" else "active")
     run_structure(a.name)
     run_text(a.name)
+    try:
+        run_lyrics(a.name)
+    except Exception as e:      # proofreading must never stop an init
+        print(f"lyric proofreading did not run ({e}); run `p2m.py lyrics {a.name}` after fixing it")
     apply_facts(a, w)
     print(f"Audiveris: {nstacks} measures, {most_vocal} vocal staff/staves, font profile: {prof_name or 'none (scan or unknown font: no glyph check)'}")
     print("Wrote", w / "project.json", "and spec_auto.txt. Edit project.json (title, credits, meter/key, repeats), then: build")
@@ -527,6 +534,94 @@ def report_structure(sp, project):
     print(f"{bad} voice-measures in spec_auto.txt do not add up to the meter yet (these are what overrides.txt must fix)")
 
 
+def apply_lyric_fixes(w, sp, staves, nscored, auto=True):
+    """lyric_fixes_auto.txt (text-layer case/punctuation) then lyric_fixes.txt (yours) rewrite syllables in the spec; returns problem messages."""
+    problems = []
+    for fn in (("lyric_fixes_auto.txt",) if auto else ()) + ("lyric_fixes.txt",):
+        f = w / fn
+        if f.exists():
+            try:
+                problems += lyrics.apply_fixes(sp, staves, nscored, f.read_text(encoding="utf-8"), fn)
+            except ValueError as e:
+                problems.append(f"{fn}: {e}")
+    return problems
+
+
+def _system_of(lay, stack_of):
+    """measure -> first stack of the PDF system it is printed in."""
+    sysof = {}
+    for pg in lay:
+        for sy in pg["systems"]:
+            for j in range(len(sy["stacks"])):
+                sysof[sy["first_stack"] + j] = sy["first_stack"]
+    return lambda n: sysof.get(stack_of(n))
+
+
+LYRIC_FIXES_HEADER = """# Lyric corrections (survive every rebuild; applied after the text-layer fixes in lyric_fixes_auto.txt).
+#   m12 L1 n2: Bells,            the 2nd syllable of verse 1 in measure 12 (hyphens/underscores keep their old marks unless you write them)
+#   m12 L1: Sil- ver Bells,      every syllable of that measure, space separated
+#   m12 T1 L1 n2: Bells,         name the staff when more than one staff sings in that measure
+"""
+
+
+def run_lyrics(name):
+    """Lyric proofreading (ADR 0014): text-layer fixes for vector PDFs, rule checks, and the proof sheet (lyrics_proof.html / lyrics_proof.md)."""
+    w = work(name)
+    project = load_project(name)
+    if not project.get("text", {}).get("lyrics", True):
+        print("lyrics are off for this score: nothing to proofread")
+        return {}
+    lay = _score_layout(w, project)
+    skip = project["skip_stacks"]
+    nscored = project["nmeas"] - len(skip)
+    idx = project.get("stack_map") or [n for n in range(1, project["nmeas"] + 1) if n not in skip]
+    stack_of = lambda n: idx[n - 1]
+    systems_of = _system_of(lay, stack_of)
+    staves = [s["key"] for s in project["staves"]]
+    sp = spec.read_lines((w / "spec_auto.txt").read_text(encoding="utf-8"))
+    spec.apply_overrides(sp, "\n".join(l for l in (w / "overrides.txt").read_text(encoding="utf-8").splitlines() if not l.startswith("#")), [])
+    for problem in apply_lyric_fixes(w, sp, staves, nscored, auto=False):
+        print(problem)
+    seqs = lyrics.sequences(sp, staves, nscored)
+    fixes, notes, has_layer = [], [], bool(project.get("font"))
+    if has_layer:
+        fixes, notes = lyrics.text_layer_fixes(seqs, systems_of, lyrics.pdf_lines(w / "in.pdf", lay, project["piano_staves"], fonts.profile(project["font"])["font"]))
+    (w / "lyric_fixes_auto.txt").write_text(lyrics.format_fixes(fixes, "# automatic: exact case and punctuation from the PDF text layer; regenerated by `p2m.py lyrics`. Put your own in lyric_fixes.txt"), encoding="utf-8")
+    if not (w / "lyric_fixes.txt").exists():
+        (w / "lyric_fixes.txt").write_text(LYRIC_FIXES_HEADER, encoding="utf-8")
+    report = lyrics.report_lines(seqs, fixes, notes, has_layer)
+    (w / "lyrics_proof.md").write_text("\n".join(report) + "\n", encoding="utf-8")
+    crops = w / "review_crops"
+    crops.mkdir(exist_ok=True)
+    blocks = []
+    for pg in lay:
+        for sy in pg["systems"]:
+            mine = [n for n in range(1, nscored + 1) if systems_of(n) == sy["first_stack"]]
+            if not mine:
+                continue
+            crop = render.system_crop(w / "in.pdf", lay, crops / f"lyrics_s{sy['first_stack']}.png", sy["first_stack"])
+            groups = []
+            for (st, verse), items in sorted(seqs.items()):
+                here = [it for it in items if it[0] in mine]
+                if not here:
+                    continue
+                per = {}
+                for it in here:
+                    per.setdefault(it[0], []).append(it[2].replace("@", "_"))
+                text_ = "\n".join(f"m{n}: {' '.join(v)}" for n, v in sorted(per.items()))
+                msgs = [f"m{n}: {m}" for n, m in lyrics.rule_flags(items) if n in mine]
+                msgs += [f"m{n} n{i}: text layer has {new.replace('@', ' ')!r}, score has {old!r}" for n, stf, vs, i, new, old in fixes if stf == st and vs == verse and n in mine]
+                groups.append((f"{st}, verse {verse}", text_, msgs))
+            blocks.append((f"Page {pg['page']}, measures {mine[0]}-{mine[-1]}", Path("review_crops") / crop.name if crop else None, groups))
+    sheet = lyrics.write_proof_sheet(w / "lyrics_proof.html", project["title"], blocks, has_layer)
+    flagged = lyrics.measure_flags(seqs)
+    print("\n".join(report[:60]))
+    print(f"lyric proof: {len(fixes)} automatic fix(es), {len(flagged)} measure(s) with rule flags -> {sheet}")
+    if not has_layer:
+        print("scan: read lyrics_proof.html against the PDF (capitalization, commas, periods, apostrophes) and write corrections in lyric_fixes.txt")
+    return flagged
+
+
 def do_build(name):
     w = work(name)
     project = load_project(name)
@@ -536,6 +631,9 @@ def do_build(name):
     if lost:
         print(f"lyrics dropped where an override changed the note count (re-enter them in overrides.txt): {', '.join(f'm{m} {s} v{v}' for m, s, v in lost[:12])}")
     staves = [s["key"] for s in project["staves"]]
+    if project.get("text", {}).get("lyrics", True):
+        for problem in apply_lyric_fixes(w, sp, staves, project["nmeas"] - len(project["skip_stacks"])):
+            print(problem)
     n = spec.sanitize_slurs(sp, project["nmeas"] - len(project["skip_stacks"]), staves)
     project["nmeas"] = project["nmeas"] - len(project["skip_stacks"])
     if project.get("skipped"):
@@ -627,6 +725,15 @@ def do_check(name, glyphs=True):
         ptext = text.pdf_text(w / "in.pdf", lay, project["piano_staves"])
         textflags = text.compare_text(ptext, project.get("marks", []), sp, staves, stack_of, nscored, sw.get("lyrics"), sw.get("chords"))
         print(f"text layer (chords per measure, lyric letters per bar): {len(textflags)} measure(s) differ")
+    if sw.get("lyrics", True):
+        seqs = lyrics.sequences(sp, staves, nscored)
+        lf = lyrics.measure_flags(seqs)
+        if project.get("font"):
+            left, _ = lyrics.text_layer_fixes(seqs, _system_of(lay, stack_of), lyrics.pdf_lines(w / "in.pdf", lay, project["piano_staves"], fonts.profile(project["font"])["font"]))
+            for n, stf, vs, i, new, old in left:
+                lf.setdefault(n, []).append(f"lyrics: {stf} verse {vs} syllable {i} reads {old!r}, the PDF text layer has {new.replace('@', ' ')!r}")
+        textflags = review.merge(textflags, lf)
+        print(f"lyric proofreading (capitalization, punctuation): {len(lf)} measure(s) flagged; lyrics_proof.html has every system to read")
     rf = review.rhythm_flags(sp, staves, roles, stack_of, nscored, positions, tol)
     print(f"rhythm (onsets vs note-head columns): {len(rf)} measure(s)")
     for n in sorted(rf)[:40]:
@@ -838,6 +945,7 @@ def main(argv=None):
     q.add_argument("name")
     q.add_argument("--lyrics", choices=("on", "off"))
     q.add_argument("--chords", choices=("on", "off"))
+    sub.add_parser("lyrics").add_argument("name")
     q = sub.add_parser("structure")
     q.add_argument("name")
     q.add_argument("--apply-all", action="store_true", help="also write the meter, key and clef reads into project.json")
@@ -896,6 +1004,8 @@ def main(argv=None):
         cmd_render(a)
     elif a.cmd == "text":
         run_text(a.name, None if a.lyrics is None else a.lyrics == "on", None if a.chords is None else a.chords == "on")
+    elif a.cmd == "lyrics":
+        run_lyrics(a.name)
     elif a.cmd == "structure":
         run_structure(a.name, a.apply_all)
     elif a.cmd == "queue":
