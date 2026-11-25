@@ -477,6 +477,41 @@ class TextTests(unittest.TestCase):
             layout = [{"page": 1, "systems": [{"first_stack": 1}]}]
             self.assertEqual(text.chords_from_sheet(d, layout, 12), ([(1, 12, "Dm7")], ["Hello"]))
 
+class MovementMergeTests(unittest.TestCase):
+    """Audiveris splits a coda (a system with no time signature) into its own score, and the plain export writes both to the same
+    file name so only the last survived: I'll Make Love To You lost 38 of its 49 measures this way."""
+
+    @staticmethod
+    def _movement(numbers, pid="P1", divisions=4):
+        ms = "".join(f'<measure number="{n}"><note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration></note></measure>' for n in numbers)
+        return f'<score-partwise><part-list/><part id="{pid}"><attributes><divisions>{divisions}</divisions></attributes>{ms}</part></score-partwise>'
+
+    def test_split_scores_counts_scores_in_the_log(self):
+        self.assertEqual(omr.split_scores("x\nCreated scores: [{Score null}, {Score null}]\ny"), 2)
+        self.assertEqual(omr.split_scores("Created scores: [{Score 1}]"), 1)
+        self.assertEqual(omr.split_scores("no such line"), 1)
+
+    def test_merge_appends_and_renumbers_in_order(self):
+        root = ET.fromstring(omr.merge_movements([self._movement([0, 1, 2]), self._movement([1, 2, 3])]))
+        nums = [m.get("number") for m in root.find("part").findall("measure")]
+        self.assertEqual(nums, ["0", "1", "2", "3", "4", "5"])           # pickup 0 stays, the coda continues after measure 2
+
+    def test_merge_three_movements(self):
+        root = ET.fromstring(omr.merge_movements([self._movement([1, 2]), self._movement([1]), self._movement([1, 2])]))
+        self.assertEqual(len(root.find("part").findall("measure")), 5)
+
+    def test_merge_matches_parts_by_id(self):
+        two = lambda pid_order, nums: ("<score-partwise><part-list/>" + "".join(
+            f'<part id="{p}"><attributes><divisions>4</divisions></attributes>' + "".join(f'<measure number="{n}"/>' for n in nums) + "</part>" for p in pid_order) + "</score-partwise>")
+        root = ET.fromstring(omr.merge_movements([two(["P1", "P2"], [1, 2]), two(["P2", "P1"], [1])]))
+        self.assertEqual([len(p.findall("measure")) for p in root.findall("part")], [3, 3])
+
+    def test_merge_refuses_mismatched_movements(self):
+        with self.assertRaises(ValueError):
+            omr.merge_movements([self._movement([1]), self._movement([1], divisions=8)])
+        with self.assertRaises(ValueError):
+            omr.merge_movements([self._movement([1]), self._movement([1], pid="P2")])
+
 
 if __name__ == "__main__":
     unittest.main()
