@@ -49,7 +49,9 @@ def structure(xml_path):
         beats, beat_type, div = 4, 4, 1
         events = collections.defaultdict(list)       # voice key -> [(measure, starts, stops)] in time order
         open_slurs = {}
-        for m in part.findall("measure"):
+        measures = part.findall("measure")
+        pickup_len = 0                          # length of an opening pickup (implicit first bar); the last bar completes it
+        for i, m in enumerate(measures):
             mn = m.get("number")
             a = m.find("attributes")
             if a is not None:
@@ -85,8 +87,11 @@ def structure(xml_path):
                                 del open_slurs[k]
                             else:
                                 problems.append(f"{pid} m{mn}: slur stop without a start")
+            if i == 0 and m.get("implicit") == "yes" and ends:
+                pickup_len = min(ends.values())     # a whole-measure rest in another voice spans the full bar; the pickup is the shortest voice
             for key, v in ends.items():
-                if v != expected and not (m.get("implicit") == "yes" and v < expected):
+                completes_pickup = pickup_len and i == len(measures) - 1 and i > 0 and v + pickup_len == expected
+                if v != expected and not (m.get("implicit") == "yes" and v < expected) and not completes_pickup:
                     problems.append(f"{pid} m{mn} {key}: bar is {v}/{expected}")
         for key, evs in events.items():
             for (m1, s1, _), (m2, _, st2) in zip(evs, evs[1:]):

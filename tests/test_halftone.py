@@ -34,6 +34,16 @@ class Halftone(unittest.TestCase):
         self.assertTrue(prep.is_halftone(page(True)))
         self.assertFalse(prep.is_halftone(page(False)))
 
+    def test_threshold_sits_between_a_normal_scan_and_real_dither(self):
+        def with_pinholes(n):
+            g = np.full((600, 900), 255, np.uint8)
+            g[100:300, 100:400] = 0                          # 60,000 ink pixels
+            for k in range(n):
+                g[110 + (k // 20) * 6, 110 + (k % 20) * 12] = 255   # isolated one-pixel holes inside the ink
+            return g
+        self.assertFalse(prep.is_halftone(with_pinholes(160)))      # 2.7 per 1000 ink pixels (a normal 400 dpi print): not dither
+        self.assertTrue(prep.is_halftone(with_pinholes(300)))       # 5.0: dither
+
     def test_blank_page_is_not_halftone(self):
         self.assertEqual(prep.pinhole_density(np.full((100, 100), 255, np.uint8)), 0.0)
 
@@ -81,6 +91,14 @@ class PickupBars(unittest.TestCase):
         proj2 = {"time": [[1, [3, 4]]], "pickups": [1]}        # pickup length not recorded: any shorter bar is accepted
         self.assertTrue(ok(proj2, 1, 12, 12))
         self.assertFalse(ok(proj2, 1, 0, 12))
+
+    def test_final_bar_completes_pickup(self):
+        ok = self.p2m.bar_length_ok
+        proj = {"time": [[1, [4, 4]]], "pickups": [1], "pickup_beats": 1.0, "nmeas": 21}   # pickup 12, last bar 36 completes the 48 bar
+        self.assertTrue(ok(proj, 21, 36, 12))
+        self.assertFalse(ok(proj, 21, 24, 12))                 # wrong length
+        self.assertFalse(ok(proj, 20, 36, 12))                 # only the last bar may be short
+        self.assertFalse(ok({"time": [[1, [4, 4]]], "pickups": [], "nmeas": 21}, 21, 36, 12))   # no pickup: a short last bar is an error
 
 
     def test_pencils_down_deliverable(self):
