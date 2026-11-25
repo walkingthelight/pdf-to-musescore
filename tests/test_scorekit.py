@@ -90,6 +90,14 @@ class Builder(unittest.TestCase):
         self.assertTrue(any("bar is 36/48" in p for p in problems), problems)
         self.assertTrue(any("tie" in p for p in problems), problems)
 
+    def test_final_bar_completing_a_pickup_is_not_a_problem(self):
+        proj = dict(PROJECT, pickups=[1])
+        spec_text = "".join(f"m{n} {s} v1: {t}\n" for n, t in ((1, "C4/12"), (2, "D4/48"), (3, "E4/36")) for s in ("V",)) + \
+                    "".join(f"m{n} {s} v1: R\n" for n in (1, 2, 3) for s in ("RH", "LH"))
+        self.assertEqual(checks.structure(built(spec_text, proj)), [])
+        short = spec_text.replace("E4/36", "E4/24")                       # last bar too short for the pickup: still reported
+        self.assertTrue(any("bar is 24/48" in p for p in checks.structure(built(short, proj))))
+
     def test_tie_across_bars_is_paired_automatically(self):
         text = "m1 V v1: C4/36 D4~/12\nm2 V v1: D4/48\nm3 V v1: R\n" + "".join(f"m{n} {s} v1: R\n" for n in (1, 2, 3) for s in ("RH", "LH"))
         root = ET.parse(built(text)).getroot()

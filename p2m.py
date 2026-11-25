@@ -790,15 +790,18 @@ def cmd_render(a):
 
 def bar_length_ok(project, m, total, U):
     """Does a bar of `total` grid units fit measure m? A full bar always does; a pickup measure (project["pickups"]) may be the
-    recorded pickup_beats long, or, when that was not recorded, any shorter length."""
+    recorded pickup_beats long, or, when that was not recorded, any shorter length. In a piece with a pickup the final bar may be
+    short too: it completes the pickup (pickup + last bar = one full bar when pickup_beats is recorded, else any shorter length)."""
     ts = [x for x in project["time"] if x[0] <= m]
     b, bt = (ts[-1][1] if ts else [4, 4])
     full = b * 4 * U // bt
     if total == full:
         return True
+    beats = project.get("pickup_beats")
     if m in project.get("pickups", []):
-        beats = project.get("pickup_beats")
         return total == int(round(beats * 4 * U / bt)) if beats else 0 < total < full
+    if project.get("pickups") and m == project.get("nmeas"):
+        return total == full - int(round(beats * 4 * U / bt)) if beats else 0 < total < full
     return False
 
 
