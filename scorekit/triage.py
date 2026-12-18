@@ -5,10 +5,6 @@ fragmented parts, fatal errors).
 `pdf_profile()` / `music_pages()` need only the PDF; `analyze()` needs Audiveris's MusicXML and layout; `verdict()` turns the
 metrics into 'convert', 'risky' or 'skip' with the reasons. Thresholds are constants below, calibrated on the 15 scores
 converted or skipped by hand (see ADR 0006).
-
-Project: pdf -> MuseScore
-Status: active
-Needs: stdlib only (pdfplumber for pdf_profile/music_pages; Pillow for scans)
 """
 import collections
 import statistics

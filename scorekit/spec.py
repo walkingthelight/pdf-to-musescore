@@ -7,10 +7,6 @@ DUR:    integer units on the grid of grid.py (12 per quarter by default)
 Lyric:  `text`, `x-` begins a word, `-x` ends it, trailing `_` starts an extension line, `_` alone continues it;
         `a|b` stacks verse 2 under verse 1; `@` stands for a space.
 Overrides use the same lines; the text `DELETE` removes a voice.
-
-Project: pdf -> MuseScore
-Status: active
-Needs: stdlib only
 """
 import collections
 import re

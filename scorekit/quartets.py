@@ -5,10 +5,6 @@ Each preset lists the four voices top to bottom (Tenor 1, Tenor 2, Baritone, Bas
 Parts are labelled with generic voice names (T1, T2, B1, B2) so only the sound changes, never the written pitch. Scores with four
 vocal staves map one instrument to each staff. The usual TTBB layout has two staves: the top ("T1/T2") plays the Tenor 1 sound,
 the bottom ("B1/B2") the Bass sound. Other staff counts keep the plain "Voice" parts.
-
-Project: pdf -> MuseScore
-Status: active
-Needs: stdlib only
 """
 DEFAULT = "sax"
 

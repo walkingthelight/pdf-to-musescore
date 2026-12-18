@@ -10,10 +10,6 @@ original PDF is never touched.
 `find_staves()` / `has_header()` / `header_width()` are pure numpy functions on a grayscale page and are tested on synthetic
 pages (tests/test_prep.py). `analyze()` reports what `prepare()` would do without writing anything.
 Single-melody-staff pages only: a page whose staves differ in size or left edge, or that holds a grand staff, is left alone.
-
-Project: pdf -> MuseScore
-Status: active
-Needs: numpy, scipy, Pillow; pdftoppm (poppler) to rasterise the PDF
 """
 import subprocess
 import tempfile

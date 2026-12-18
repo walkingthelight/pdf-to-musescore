@@ -1,9 +1,5 @@
 """Duration arithmetic on an integer grid: `U` units per quarter note (default 12, which holds eighth-note triplets
 (4), sixteenths (3) and quarter triplets (8); use 24 or 48 for 32nd/64th notes).
-
-Project: pdf -> MuseScore
-Status: active
-Needs: stdlib only
 """
 
 DEFAULT_U = 12

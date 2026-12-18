@@ -1,9 +1,5 @@
 """Audiveris wrapper and reader for its .omr project: runs recognition on a PDF, unpacks the MusicXML, and reports the
 page / system / measure layout (which staves belong to which part, where each measure sits).
-
-Project: pdf -> MuseScore
-Status: active
-Needs: Audiveris 5.11 (Audiveris.app), stdlib only
 """
 import re
 import subprocess
@@ -11,8 +7,9 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-AUDIVERIS_JAVA = "/Applications/Audiveris.app/Contents/runtime/Contents/Home/bin/java"
-AUDIVERIS_CP = "/Applications/Audiveris.app/Contents/app/*"
+import paths
+
+AUDIVERIS_JAVA, AUDIVERIS_CP = paths.audiveris()
 
 
 def expand_pages(spec_text):

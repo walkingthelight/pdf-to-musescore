@@ -7,10 +7,6 @@
   clef_changes {STAFF: [[measure, 'F']]}, barlines {measure: {left|right: {style, repeat, ending: [n, type]}}},
   marks [{m, staff, kind: words|dynamics|wedge|tempo|chord, ...}], pickups [measures] (short anacrusis bars, written implicit)
 `dyad` measures write a two-note chord on that staff as two voices (upper and lower), e.g. two singers in thirds.
-
-Project: pdf -> MuseScore
-Status: active
-Needs: stdlib only
 """
 import re
 import xml.etree.ElementTree as ET

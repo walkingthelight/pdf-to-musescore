@@ -1,10 +1,6 @@
 """Music-font profiles for vector PDFs: which characters are note heads, clefs and accidentals, so noteheads can be read
 straight off the page. `heads` are (filled, half, whole) characters; `g_octave` is the octave of the treble clef's bottom
 line note (4 = E4; 3 for a tenor 8vb treble clef).
-
-Project: pdf -> MuseScore
-Status: active
-Needs: stdlib only
 """
 
 PROFILES = {

@@ -2,10 +2,6 @@
 the staff lines), a rhythm check (does the score have as many distinct note onsets per staff as the page has note-head columns?),
 a tuplet check (printed "3" numerals vs triplet groups in the score), and an HTML review pack that puts the PDF crop next to the
 spec text for every flagged measure so only those need reading by eye.
-
-Project: pdf -> MuseScore
-Status: active
-Needs: stdlib only (pdfplumber for tuplet_numerals; Pillow + pdftoppm via render.measure_crops for the review pack)
 """
 import collections
 import html
