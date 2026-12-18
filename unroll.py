@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""Unroll a score: follow repeats, 1st/2nd endings and D.S./D.C./coda/fine jumps and write every pass out as plain bars.
+
+Scores are worked on unrolled. The output has no repeat signs, no volta brackets and no
+segno/coda/D.S. markers; the measures are copied in playing order and renumbered.
+
+  unroll.py IN.musicxml|IN.mscz OUT.mscz [--style STYLE.mss] [--dry-run]
+
+IN may be a MusicXML file (repeats as <repeat>/<ending>, jumps as <sound segno|coda|tocoda|dalsegno|dacapo|fine>) or a
+.mscz (exported to MusicXML first with the MuseScore CLI). Exit status 3 means "nothing to unroll" (no OUT is written).
+Reads key/time per measure and re-emits them wherever the new order changes them; clef changes are copied as they are.
+"""
+import copy
+import re
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import paths
+
+MSCORE = paths.musescore()
+JUMP_WORDS = re.compile(r"^\s*(to\s+coda|d\.?\s?s\.?(\s+al\s+(coda|fine))?|d\.?\s?c\.?(\s+al\s+(coda|fine))?|fine|coda|segno)\s*$", re.I)
+
+
+def _sound_attrs(d):
+    s = d.find("sound")
+    return dict(s.attrib) if s is not None else {}
+
+
+def measure_info(m):
+    """Repeat / ending / jump facts of one <measure> (part 1)."""
+    inf = {"start": False, "end": 0, "volta": None, "segno": [], "coda": [], "tocoda": [], "dalsegno": [], "dacapo": False,
+           "fine": False}
+    for b in m.findall("barline"):
+        r = b.find("repeat")
+        if r is not None:
+            if r.get("direction") == "forward":
+                inf["start"] = True
+            else:
+                inf["end"] = int(r.get("times", "2"))
+        e = b.find("ending")
+        if e is not None and e.get("type") == "start":
+            nums = [int(x) for x in re.findall(r"\d+", e.get("number", ""))]
+            inf["volta"] = set(nums)
+    for d in m.findall("direction"):
+        a = _sound_attrs(d)
+        if "segno" in a:
+            inf["segno"].append(a["segno"])
+        if "coda" in a:
+            inf["coda"].append(a["coda"])
+        if "tocoda" in a:
+            inf["tocoda"].append(a["tocoda"])
+        if "dalsegno" in a:
+            inf["dalsegno"].append(a["dalsegno"])
+        if a.get("dacapo") == "yes":
+            inf["dacapo"] = True
+        if a.get("fine") == "yes":
+            inf["fine"] = True
+    return inf
+
+
+def fill_voltas(measures, infos):
+    """A volta starts at a measure with <ending type=start> and runs to the next stop/discontinue (inclusive)."""
+    cur = None
+    for i, m in enumerate(measures):
+        if infos[i]["volta"] is not None:
+            cur = infos[i]["volta"]
+        if cur is not None:
+            infos[i]["volta"] = cur
+        for b in m.findall("barline"):
+            e = b.find("ending")
+            if e is not None and e.get("type") in ("stop", "discontinue"):
+                cur = None
+
+
+def playing_order(infos):
+    n = len(infos)
+    seg = {l: i for i, inf in enumerate(infos) for l in inf["segno"]}
+    cod = {l: i for i, inf in enumerate(infos) for l in inf["coda"]}
+    out, i, rep_start, pas, jumped, back = [], 0, 0, 1, False, False
+    while i < n and len(out) < 20 * n:
+        inf = infos[i]
+        if inf["start"] and not back:
+            rep_start, pas = i, 1
+        back = False
+        if inf["volta"] is not None and not jumped and pas not in inf["volta"]:
+            i += 1
+            continue
+        out.append(i)
+        if jumped and inf["tocoda"]:
+            i = cod.get(inf["tocoda"][0], n)
+            jumped = False
+            continue
+        if inf["fine"] and jumped:
+            break
+        if not jumped and (inf["dalsegno"] or inf["dacapo"]):
+            i = seg.get(inf["dalsegno"][0], 0) if inf["dalsegno"] else 0
+            jumped = True
+            continue
+        if inf["end"] and not jumped:
+            if pas < inf["end"]:
+                pas += 1
+                i, back = rep_start, True
+                continue
+            pas = 1
+        i += 1
+    return out
+
+
+def has_structure(infos):
+    return any(x["start"] or x["end"] or x["volta"] or x["segno"] or x["coda"] or x["tocoda"] or x["dalsegno"] or x["dacapo"]
+               or x["fine"] for x in infos)
+
+
+def effective_signatures(measures):
+    """key fifths and time (beats, beat-type) in force at each measure of one part."""
+    key = time = None
+    out = []
+    for m in measures:
+        a = m.find("attributes")
+        if a is not None:
+            k = a.find("key/fifths")
+            if k is not None:
+                key = int(k.text)
+            t = a.find("time")
+            if t is not None and t.find("beats") is not None:
+                time = (t.find("beats").text, t.find("beat-type").text)
+        out.append((key, time))
+    return out
+
+
+def strip_structure(m, last):
+    for b in list(m.findall("barline")):
+        for tag in ("repeat", "ending"):
+            for x in b.findall(tag):
+                b.remove(x)
+        style = b.find("bar-style")
+        final = b.get("location", "right") == "right" and style is not None and style.text in ("light-heavy", "light-light") and last
+        if not final:
+            m.remove(b)
+    for d in list(m.findall("direction")):
+        a = _sound_attrs(d)
+        words = " ".join((w.text or "") for w in d.iter("words"))
+        is_jump = any(k in a for k in ("segno", "coda", "tocoda", "dalsegno", "dacapo", "fine")) or d.find(".//segno") is not None \
+            or d.find(".//coda") is not None or (words and JUMP_WORDS.match(words))
+        if is_jump:
+            m.remove(d)
+    for p in m.findall("print"):
+        m.remove(p)
+
+
+def set_signatures(m, key, time, first, prev):
+    a = m.find("attributes")
+    if a is not None:
+        for tag in ("key", "time"):
+            for x in a.findall(tag):
+                a.remove(x)
+    need = first or (key, time) != prev
+    if need and (key is not None or time is not None):
+        if a is None:
+            a = ET.Element("attributes")
+            m.insert(0, a)
+        pos = 1 if a.find("divisions") is not None else 0
+        if time is not None:
+            t = ET.Element("time")
+            ET.SubElement(t, "beats").text = time[0]
+            ET.SubElement(t, "beat-type").text = time[1]
+            a.insert(pos, t)
+        if key is not None:
+            k = ET.Element("key")
+            ET.SubElement(k, "fifths").text = str(key)
+            a.insert(pos, k)
+    if a is not None and len(a) == 0:
+        m.remove(a)
+
+
+def unroll_tree(root):
+    parts = root.findall("part")
+    base = parts[0].findall("measure")
+    infos = [measure_info(m) for m in base]
+    fill_voltas(base, infos)
+    if not has_structure(infos):
+        return None, list(range(len(base)))
+    order = playing_order(infos)
+    for p in parts:
+        ms = p.findall("measure")
+        sigs = effective_signatures(ms)
+        new, prev = [], None
+        for k, idx in enumerate(order):
+            m = copy.deepcopy(ms[idx])
+            m.set("number", str(k + 1))
+            if k > 0 or idx != 0:
+                m.attrib.pop("implicit", None)
+            strip_structure(m, last=(k == len(order) - 1))
+            set_signatures(m, sigs[idx][0], sigs[idx][1], k == 0, prev)
+            prev = sigs[idx]
+            new.append(m)
+        last = new[-1]
+        if not any(b.get("location", "right") == "right" for b in last.findall("barline")):
+            b = ET.SubElement(last, "barline", {"location": "right"})
+            ET.SubElement(b, "bar-style").text = "light-heavy"
+        for m in ms:
+            p.remove(m)
+        for m in new:
+            p.append(m)
+    return root, order
+
+
+def to_musicxml(src, tmp):
+    src = Path(src)
+    if src.suffix.lower() in (".mscz", ".mscx"):
+        out = Path(tmp) / "in.musicxml"
+        subprocess.run([MSCORE, "-f", "-o", str(out), str(src)], capture_output=True, timeout=300)
+        if not out.exists():
+            sys.exit(f"MuseScore could not export {src}")
+        return out
+    return src
+
+
+def main(argv):
+    args = [a for a in argv if not a.startswith("--")]
+    style = argv[argv.index("--style") + 1] if "--style" in argv else None
+    if style in args:
+        args.remove(style)
+    dry = "--dry-run" in argv
+    if len(args) < 2:
+        sys.exit(__doc__)
+    with tempfile.TemporaryDirectory() as tmp:
+        xml = to_musicxml(args[0], tmp)
+        tree = ET.parse(xml)
+        root, order = unroll_tree(tree.getroot())
+        if root is None:
+            print(f"nothing to unroll: {args[0]} has no repeats, endings or jumps")
+            return 3
+        runs, prev = [], None
+        for i in order:
+            if prev is not None and i == prev + 1:
+                runs[-1][1] = i + 1
+            else:
+                runs.append([i + 1, i + 1])
+            prev = i
+        print("playing order (original measure numbers): " + ", ".join(f"{a}" if a == b else f"{a}-{b}" for a, b in runs))
+        print(f"{len(order)} measures after unrolling")
+        if dry:
+            return 0
+        out_xml = Path(tmp) / "unrolled.musicxml"
+        tree.write(out_xml, xml_declaration=True, encoding="utf-8")
+        cmd = [MSCORE, "-f"] + (["-S", style] if style else []) + ["-o", args[1], str(out_xml)]
+        subprocess.run(cmd, capture_output=True, timeout=300)
+        if not Path(args[1]).exists():
+            sys.exit("MuseScore did not write the unrolled score")
+        print(f"wrote {args[1]}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

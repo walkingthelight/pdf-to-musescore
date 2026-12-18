@@ -2,10 +2,6 @@
 compared with the note heads printed in the PDF.
 
 `structure(xml)` and `glyphs(...)` return lists of human-readable problems; an empty list means clean.
-
-Project: pdf -> MuseScore
-Status: active
-Needs: stdlib only (pdfplumber for glyphs())
 """
 import collections
 import xml.etree.ElementTree as ET

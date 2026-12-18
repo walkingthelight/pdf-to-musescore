@@ -10,10 +10,6 @@ Audiveris reads lyrics from the page image and gets letters right far more often
 - every PDF: a proof sheet (lyrics_proof.html) with the PDF crop of each system above the captured lines, to be read by eye. For scans
   this is the check; it is not optional.
 Fixes live in text files that survive every rebuild (syntax in `parse_fixes`), never in the MusicXML.
-
-Project: pdf -> MuseScore
-Status: active
-Needs: stdlib only (pdfplumber for vector PDFs)
 """
 import difflib
 import html

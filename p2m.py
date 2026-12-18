@@ -43,22 +43,18 @@ Edit project.json (meter/key/clef maps, repeats, marks, skip_stacks) and overrid
 `DELETE` removes one); rerun build. Lyrics, chord symbols and articulations are not handled here.
 
 Usage: python3 p2m.py init Chandelier chandelier.pdf --pages 2-9
-Project: pdf -> MuseScore
-Status: active
-Needs: Audiveris, MuseScore 4, pdftoppm; pip: pdfplumber, Pillow, numpy, scipy
 """
 import argparse
 import collections
 import json
+import re
 import shutil
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import re  # noqa: E402
-from scorekit import align, budget, builder, checks, fonts, grid, lyrics, omr, partial, prep, quartets, render, review, spec, structure, text, triage  # noqa: E402
-import paths  # noqa: E402
+import paths
+from scorekit import align, budget, builder, checks, fonts, grid, lyrics, omr, partial, prep, quartets, render, review, spec, structure, text, triage
 
 
 def work(name):

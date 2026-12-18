@@ -3,10 +3,6 @@
 A measure is either kept whole or skipped whole: if any note, rest, tie or tuplet in it is unclear, every staff of that measure
 becomes a measure rest, its lyrics and marks are dropped, and a red text on the score says where the skip starts, how far it
 runs and why. `project["skipped"]` = {"22": "pitch unclear vs PDF", ...} keyed by scored measure number.
-
-Project: pdf -> MuseScore
-Status: active
-Needs: stdlib only (pdfplumber for the skeleton)
 """
 import re
 

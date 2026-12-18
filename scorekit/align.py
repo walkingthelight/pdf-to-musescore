@@ -8,10 +8,6 @@ align(stack_sets, xml_sets) -> [(stack, xml)] one entry per score measure: `stac
 (letter, octave) heads of each bar / measure. Moves: 1:1 (free if the sets are equal, 1 if not); one empty bar facing k >= 2 empty
 measures (a multi-measure rest, free); a bar with no measure or a measure with no bar (3 each). Returns None when the alignment is the
 identity (nothing to fix).
-
-Project: pdf -> MuseScore
-Status: active
-Needs: stdlib only
 """
 import collections
 

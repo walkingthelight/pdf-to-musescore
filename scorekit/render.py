@@ -1,16 +1,14 @@
 """MuseScore 4 command-line wrappers and review images: convert MusicXML to .mscz, render pages to PNG, and build
 side-by-side crops (PDF vs score) labelled with measure numbers.
-
-Project: pdf -> MuseScore
-Status: active
-Needs: MuseScore 4 (mscore), pdftoppm (poppler), pip: Pillow
 """
 import subprocess
 from pathlib import Path
 
-MSCORE = "/Applications/MuseScore 4.app/Contents/MacOS/mscore"
+import paths
 
-# Standard style for every conversion (Carlos 2026-11-19: wider lyric spacing helps even when not strictly needed).
+MSCORE = paths.musescore()
+
+# Standard style for every conversion: wider lyric spacing helps even when not strictly needed.
 DEFAULT_STYLE = """<?xml version="1.0" encoding="UTF-8"?>
 <museScore version="4.20"><Style>
 <hideEmptyStaves>1</hideEmptyStaves><dontHideStavesInFirstSystem>0</dontHideStavesInFirstSystem>
