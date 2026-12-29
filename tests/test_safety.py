@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import p2m  # noqa: E402
 import paths  # noqa: E402
+import unroll  # noqa: E402
 
 SPEC = "m1 V v1: C4/48\nm2 V v1: D4/48\nm3 V v1: E4/48\nm4 V v1: C4/48\n"
 
@@ -218,6 +219,92 @@ class PartialOutput(WorkFolder):
         self.run_cmd("partial", "tune", "--skip", "1-4=invented")
         self.assertEqual((self.w / "changelog.md").read_text(encoding="utf-8"), "I read every bar.\n")
         self.assertIn("no score written", (self.w / "changelog.partial.md").read_text(encoding="utf-8"))
+
+
+def no_output(cmd, **kw):
+    return subprocess.CompletedProcess(cmd, 1, b"", b"boom")
+
+
+def cut_short(cmd, **kw):
+    Path(cmd[cmd.index("-o") + 1]).write_bytes(b"PK\x03\x04 half a file")
+    return subprocess.CompletedProcess(cmd, 1, b"", b"boom")
+
+
+class MuseScoreFails(WorkFolder):
+    def setUp(self):
+        super().setUp()
+        self.finish()
+        self.old = self.mscz.read_bytes()
+        self.correct()
+        self.run_cmd("build", "tune")
+
+    def broken(self, fake):
+        patch = mock.patch("subprocess.run", fake)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def assert_old_score_and_nothing_left_over(self):
+        self.assertEqual(self.mscz.read_bytes(), self.old)
+        self.assertEqual([f.name for f in self.w.iterdir() if f.name.startswith("tmp")], [])
+
+    def test_render_that_writes_nothing_is_an_error(self):
+        self.broken(no_output)
+        with self.assertRaisesRegex(SystemExit, "MuseScore"):
+            self.run_cmd("render", "tune")
+        self.assert_old_score_and_nothing_left_over()
+
+    def test_render_that_writes_half_a_file_is_an_error(self):
+        self.broken(cut_short)
+        with self.assertRaisesRegex(SystemExit, "MuseScore"):
+            self.run_cmd("render", "tune")
+        self.assert_old_score_and_nothing_left_over()
+
+    def test_failed_page_images_are_an_error(self):
+        self.broken(lambda cmd, **kw: (no_output if cmd[cmd.index("-o") + 1].endswith(".png") else fake_musescore)(cmd, **kw))
+        with self.assertRaisesRegex(SystemExit, "page image"):
+            self.run_cmd("render", "tune")
+
+    def test_park_and_partial_report_the_failure(self):
+        self.broken(no_output)
+        with mock.patch.object(p2m, "do_check", flag_bar_two):
+            for cmd in ("park", "partial"):
+                with self.assertRaisesRegex(SystemExit, "MuseScore"):
+                    self.run_cmd(cmd, "tune")
+        self.assert_old_score_and_nothing_left_over()
+
+
+class BatchFailure(WorkFolder):
+    def test_batch_exits_with_an_error_when_a_partial_cannot_be_written(self):
+        def init(ns):
+            (self.w / "triage.json").write_text(json.dumps({"verdict": "skip", "reasons": ["invented"]}), encoding="utf-8")
+            p2m.budget.start(self.w)
+        with mock.patch.object(p2m, "cmd_init", init), mock.patch.object(p2m, "do_check", flag_bar_two), mock.patch("subprocess.run", no_output):
+            with self.assertRaisesRegex(SystemExit, "tune"):
+                self.run_cmd("batch", "tune.pdf")
+
+
+class Unroll(WorkFolder):
+    def setUp(self):
+        super().setUp()
+        self.src, self.out = self.w / "in.musicxml", self.w / "out.mscz"
+        self.src.write_text('<score-partwise><part id="P"><measure number="1"><barline location="right"><repeat direction="backward"/>'
+                            '</barline></measure></part></score-partwise>', encoding="utf-8")
+        self.out.write_bytes(b"old unrolled score")
+
+    def unroll_it(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return unroll.main([str(self.src), str(self.out)])
+
+    def test_failure_leaves_the_old_output_and_is_an_error(self):
+        for fake in (no_output, cut_short):
+            with mock.patch("subprocess.run", fake), self.assertRaisesRegex(SystemExit, "MuseScore"):
+                self.unroll_it()
+            self.assertEqual(self.out.read_bytes(), b"old unrolled score")
+
+    def test_success_keeps_a_copy_of_what_it_replaces(self):
+        self.assertEqual(self.unroll_it(), 0)
+        self.assertTrue(zipfile.is_zipfile(self.out))
+        self.assertEqual((self.w / "out.kept-1.mscz").read_bytes(), b"old unrolled score")
 
 
 if __name__ == "__main__":

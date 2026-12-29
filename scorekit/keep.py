@@ -47,14 +47,20 @@ def hand_edited(w, path):
     return records(w).get(Path(path).name, {}).get("sha") != digest(path)
 
 
+def set_aside(path):
+    """Copy `path` to the first free NAME.kept-N.ext beside it and return that."""
+    path, n = Path(path), 1
+    while (copy := path.with_name(f"{path.stem}.kept-{n}{path.suffix}")).exists():
+        n += 1
+    shutil.copy2(path, copy)
+    return copy
+
+
 def preserve(w, path):
     """Call before overwriting `path`. A file the tool did not write as it stands is copied to NAME.kept-N.ext first; says so."""
     path = Path(path)
     if not path.exists() or not hand_edited(w, path):
         return None
-    n = 1
-    while (copy := path.with_name(f"{path.stem}.kept-{n}{path.suffix}")).exists():
-        n += 1
-    shutil.copy2(path, copy)
+    copy = set_aside(path)
     print(f"{path.name} was edited by hand, or made before this check existed: kept a copy as {copy.name}")
     return copy

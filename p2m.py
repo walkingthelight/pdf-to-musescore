@@ -144,7 +144,10 @@ def cmd_park(a):
     w = work(a.name)
     budget.park(w, budget.ensure(w), a.reason or "parked by hand")
     print(f"{a.name} parked; see {w / 'PARKED.md'}")
-    print(_try_partial(a.name, a.reason or "parked by hand").strip())
+    out = _try_partial(a.name, a.reason or "parked by hand").strip()
+    if out.startswith(NO_PARTIAL):
+        sys.exit(out)
+    print(out)
 
 
 def cmd_resume(a):
@@ -158,7 +161,7 @@ def cmd_resume(a):
 
 def cmd_batch(a):
     """init + build + check for each PDF; nothing is read by eye here. Summarises what each file needs."""
-    summary = []
+    summary, failed = [], []
     for pdf in a.pdfs:
         name = Path(pdf).stem.replace(" ", "_")
         ns = argparse.Namespace(name=name, pdf=pdf, pages=None, piano=a.piano, font=None, quartet=getattr(a, "quartet", None),
@@ -179,6 +182,7 @@ def cmd_batch(a):
         if tri["verdict"] == "skip":
             budget.park(w, budget.load(w), "; ".join(tri["reasons"]), state="skipped")
             out = _try_partial(name, "; ".join(tri["reasons"]))
+            failed += [name] if out.startswith(NO_PARTIAL) else []
             summary.append((name, "no score" if out.startswith("No partial") else "partial", "; ".join(tri["reasons"])[:80]))
             continue
         try:
@@ -188,10 +192,13 @@ def cmd_batch(a):
             summary.append((name, tri["verdict"], f"{len(flags)} measure(s) to read"))
         except Exception as e:      # a spec that cannot be built: skip the bad measures instead of stopping the batch
             out = _try_partial(name, f"build failed ({e})")
+            failed += [name] if out.startswith(NO_PARTIAL) else []
             summary.append((name, "no score" if out.startswith("No partial") else "partial", f"build failed: {str(e)[:60]}"))
     print("\nBATCH SUMMARY")
     for n, v, note in summary:
         print(f"  {n:28} {v:8} {note}")
+    if failed:
+        sys.exit(f"{NO_PARTIAL} for: {', '.join(failed)}")
 
 
 def run_structure(name, apply_all=False):
@@ -813,7 +820,10 @@ def cmd_render(a):
     source = w / "out.musicxml"
     if not source.exists():
         sys.exit(f"{a.name} has no out.musicxml: run `build {a.name}` first (nothing was changed)")
-    out, pages = write_score(w, project["title"], source, partial.is_partial(source.read_text(encoding="utf-8")))
+    try:
+        out, pages = write_score(w, project["title"], source, partial.is_partial(source.read_text(encoding="utf-8")))
+    except render.MuseScoreError as e:
+        sys.exit(str(e))
     print(out, f"+ {len(pages)} page image(s) in {w}")
 
 def bar_length_ok(project, m, total, U):
@@ -894,17 +904,20 @@ def produce_partial(name, reason, kinds=partial.KINDS, explicit=None):
     project["skipped"] = {str(n): r for n, r in sorted(skipped.items())}
     (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
     do_build(name, tag=".partial")
-    out, _ = write_score(w, project["title"], w / "out.partial.musicxml", True)
     ctx = f"Why partial: {reason}." + "".join(" Note: " + n + "." for n in project.get("skeleton_notes", []))
     log = write_log(w, partial.report(project["title"], nmeas, skipped, ctx, unverified))
+    out, _ = write_score(w, project["title"], w / "out.partial.musicxml", True)
     return f"Partial score written: {out} ({nmeas - len(skipped)}/{nmeas} measures kept, {len(skipped)} skipped whole; report in {log}). "
+
+
+NO_PARTIAL = "No partial score could be written"
 
 
 def _try_partial(name, reason):
     try:
         return produce_partial(name, reason)
     except Exception as e:
-        return f"No partial score could be written ({e}). "
+        return f"{NO_PARTIAL} ({e}). "
 
 
 def _skeleton_exit(a, w, prof, why):
@@ -949,7 +962,10 @@ def cmd_partial(a):
         rng, _, why = item.partition("=")
         for n in partial.parse_ranges(rng):
             explicit[n] = why or "skipped by hand"
-    print(produce_partial(a.name, a.reason or "requested", tuple(a.kinds.split(",")), explicit).strip())
+    try:
+        print(produce_partial(a.name, a.reason or "requested", tuple(a.kinds.split(",")), explicit).strip())
+    except render.MuseScoreError as e:
+        sys.exit(str(e))
 
 
 def cmd_crops(a):
