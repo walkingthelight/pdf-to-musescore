@@ -23,11 +23,14 @@ import unroll  # noqa: E402
 SPEC = "m1 V v1: C4/48\nm2 V v1: D4/48\nm3 V v1: E4/48\nm4 V v1: C4/48\n"
 
 
+PNG_END = b"IEND\xae\x42\x60\x82"
+
+
 def fake_musescore(cmd, **kw):
     """Stands in for the MuseScore command line: writes a .mscz that carries its input, or one page image."""
     out, src = Path(cmd[cmd.index("-o") + 1]), Path(cmd[-1])
     if out.suffix == ".png":
-        out.with_name(out.stem + "-1.png").write_bytes(b"png of " + src.name.encode())
+        out.with_name(out.stem + "-1.png").write_bytes(b"png of " + src.name.encode() + PNG_END)
     else:
         with zipfile.ZipFile(out, "w") as z:
             z.writestr("score.mscx", "<museScore><![CDATA[" + src.read_text(encoding="utf-8") + "]]></museScore>")
@@ -214,6 +217,24 @@ class PartialOutput(WorkFolder):
         self.assertEqual(self.kept("changelog.partial.kept-*.md"), [b"my notes"])
         self.assertEqual(self.kept("Tune.partial.kept-*.mscz"), [b"my edit"])
 
+    def test_a_current_score_without_a_log_is_not_swapped_for_the_partial(self):
+        self.run_cmd("build", "tune")
+        self.run_cmd("render", "tune")
+        self.run_cmd("park", "tune")
+        with self.assertRaisesRegex(SystemExit, "changelog.md"):
+            self.run_cmd("deliver", "tune", "--as", "Tune")
+        self.assertEqual(list(self.scores.iterdir()), [])
+        self.run_cmd("deliver", "tune", "--as", "Tune", "--partial")
+        self.assertEqual((self.scores / "Tune.mscz").read_bytes(), (self.w / "Tune.partial.mscz").read_bytes())
+
+    def test_an_old_partial_is_not_delivered_after_a_run_that_wrote_none(self):
+        self.run_cmd("build", "tune")
+        with mock.patch.object(p2m, "do_check", lambda name, glyphs=True, tag="": {}):
+            self.run_cmd("partial", "tune")
+            self.run_cmd("partial", "tune", "--skip", "1-4=invented")
+        with self.assertRaisesRegex(SystemExit, "wrote no score"):
+            self.run_cmd("deliver", "tune", "--as", "Tune")
+
     def test_a_too_small_report_leaves_the_change_log(self):
         self.finish()
         self.run_cmd("partial", "tune", "--skip", "1-4=invented")
@@ -264,6 +285,30 @@ class MuseScoreFails(WorkFolder):
         with self.assertRaisesRegex(SystemExit, "page image"):
             self.run_cmd("render", "tune")
 
+    def test_pages_cut_short_keep_the_old_set(self):
+        (self.w / "render-2.png").write_bytes(b"old page two")
+
+        def crash_after_page_one(cmd, **kw):
+            done = fake_musescore(cmd, **kw)
+            return subprocess.CompletedProcess(cmd, 139, b"", b"") if cmd[cmd.index("-o") + 1].endswith(".png") else done
+
+        def half_a_page(cmd, **kw):
+            if not cmd[cmd.index("-o") + 1].endswith(".png"):
+                return fake_musescore(cmd, **kw)
+            out = Path(cmd[cmd.index("-o") + 1])
+            out.with_name(out.stem + "-1.png").write_bytes(b"\x89PNG half")
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+        for fake in (crash_after_page_one, half_a_page):
+            with mock.patch("subprocess.run", fake), self.assertRaisesRegex(SystemExit, "page image"):
+                self.run_cmd("render", "tune")
+            self.assertEqual((self.w / "render-2.png").read_bytes(), b"old page two")
+
+    def test_park_says_the_partial_was_written_when_only_the_pages_failed(self):
+        self.broken(lambda cmd, **kw: (no_output if cmd[cmd.index("-o") + 1].endswith(".png") else fake_musescore)(cmd, **kw))
+        with mock.patch.object(p2m, "do_check", flag_bar_two), self.assertRaisesRegex(SystemExit, "Partial score written"):
+            self.run_cmd("park", "tune")
+
     def test_park_and_partial_report_the_failure(self):
         self.broken(no_output)
         with mock.patch.object(p2m, "do_check", flag_bar_two):
@@ -300,6 +345,16 @@ class Unroll(WorkFolder):
             with mock.patch("subprocess.run", fake), self.assertRaisesRegex(SystemExit, "MuseScore"):
                 self.unroll_it()
             self.assertEqual(self.out.read_bytes(), b"old unrolled score")
+
+    def test_a_cut_short_musicxml_output_is_an_error_too(self):
+        def half_xml(cmd, **kw):
+            Path(cmd[cmd.index("-o") + 1]).write_bytes(b"<score-partwise><part>")
+            return subprocess.CompletedProcess(cmd, 139, b"", b"")
+
+        self.out = self.w / "out.musicxml"
+        with mock.patch("subprocess.run", half_xml), self.assertRaisesRegex(SystemExit, "MuseScore"):
+            self.unroll_it()
+        self.assertFalse(self.out.exists())
 
     def test_success_keeps_a_copy_of_what_it_replaces(self):
         self.assertEqual(self.unroll_it(), 0)

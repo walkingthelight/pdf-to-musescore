@@ -29,9 +29,19 @@ def note(w, path, source=None):
     (Path(w) / RECORD).write_text(json.dumps(data, indent=1), encoding="utf-8")
 
 
+def retire(w, path, why):
+    """Mark an earlier output as no longer deliverable. Its hash stays, so it is still known as the tool's own."""
+    data = records(w)
+    if entry := data.get(Path(path).name):
+        entry["retired"] = why
+        (Path(w) / RECORD).write_text(json.dumps(data, indent=1), encoding="utf-8")
+
+
 def stale(w, score):
     """Why `score` cannot be trusted to match the latest build, or None when it does."""
     entry = records(w).get(Path(score).name)
+    if entry and entry.get("retired"):
+        return entry["retired"]
     if not entry or "build" not in entry:
         return "there is no record of which build it came from"
     source, full = Path(w) / entry["source"], Path(w) / "out.musicxml"

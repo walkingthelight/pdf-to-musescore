@@ -26,12 +26,24 @@ class MuseScoreError(RuntimeError):
     """MuseScore did not produce a usable file; whatever was there before is untouched."""
 
 
+class PageImageError(MuseScoreError):
+    """The score is fine; only its page images failed."""
+
+
 def check_output(path):
     """Raise MuseScoreError unless `path` is a whole file. The exit status is no guide: MuseScore can crash after a good save."""
     path = Path(path)
     if not path.exists() or not path.stat().st_size:
         raise MuseScoreError(f"MuseScore produced no file for {path.name}")
-    if path.suffix.lower() == ".mscz":
+    suffix = path.suffix.lower()
+    if suffix in (".musicxml", ".xml", ".mscx"):
+        try:
+            ET.parse(path)
+        except ET.ParseError as e:
+            raise MuseScoreError(f"MuseScore wrote a damaged score for {path.name} ({e})")
+    if suffix == ".mxl" and not (zipfile.is_zipfile(path) and zipfile.ZipFile(path).testzip() is None):
+        raise MuseScoreError(f"MuseScore wrote a damaged score for {path.name}")
+    if suffix == ".mscz":
         try:
             with zipfile.ZipFile(path) as z:
                 scores = [n for n in z.namelist() if n.endswith(".mscx")]
@@ -57,13 +69,15 @@ def to_mscz(musicxml, mscz, style_text=DEFAULT_STYLE):
 
 
 def render_pages(mscz, png_stem, dpi=80):
-    """Page images of `mscz` as <png_stem>-N.png, replacing the earlier set only when new ones were made."""
+    """Page images of `mscz` as <png_stem>-N.png, replacing the earlier set only after a clean run with whole images. Unlike a
+    score, a set of pages cannot be checked for completeness, so here a non-zero exit counts as failure."""
     png_stem = Path(png_stem)
     with tempfile.TemporaryDirectory(prefix="tmp", dir=png_stem.parent) as tmp:
-        subprocess.run([MSCORE, "-f", "-r", str(dpi), "-o", str(Path(tmp) / png_stem.name) + ".png", str(mscz)], capture_output=True)
+        run = subprocess.run([MSCORE, "-f", "-r", str(dpi), "-o", str(Path(tmp) / png_stem.name) + ".png", str(mscz)], capture_output=True)
         new = sorted(Path(tmp).glob(png_stem.name + "-*.png"))
-        if not new or not all(f.stat().st_size for f in new):
-            raise MuseScoreError(f"MuseScore made no page images of {Path(mscz).name}; any {png_stem.name}-*.png there are from before")
+        if run.returncode or not new or not all(f.read_bytes().endswith(b"IEND\xae\x42\x60\x82") for f in new):
+            raise PageImageError(f"MuseScore did not finish the page image(s) of {Path(mscz).name} (exit {run.returncode}); "
+                                 f"any {png_stem.name}-*.png there are from before")
         for old in png_stem.parent.glob(png_stem.name + "-*.png"):
             old.unlink()
         for f in new:

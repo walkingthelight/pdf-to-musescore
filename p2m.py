@@ -40,7 +40,7 @@ Subcommands (NAME = work folder under paths.PDF_TO_MUSESCORE):
   Budget (ADR 0008): 20 min since init, 6 build rounds, or overrides on over 25% of measures parks the score: build / render /
   deliver then refuse (--force overrides) and PARKED.md lists the open measures.
   deliver NAME --as "File name"   copy the .mscz and NAME/changelog.md (or the partial pair, when there is no current finished score)
-                  into My Scores (never overwrites). Refuses a .mscz that was not
+                  into My Scores (never overwrites; --partial picks the partial pair). Refuses a .mscz that was not
                   rendered from the latest build (written.json records which build each render came from): render again first
 Edit project.json (meter/key/clef maps, repeats, marks, skip_stacks) and overrides.txt (spec lines that replace a voice;
 `DELETE` removes one); rerun build. Lyrics, chord symbols and articulations are not handled here.
@@ -145,7 +145,7 @@ def cmd_park(a):
     budget.park(w, budget.ensure(w), a.reason or "parked by hand")
     print(f"{a.name} parked; see {w / 'PARKED.md'}")
     out = _try_partial(a.name, a.reason or "parked by hand").strip()
-    if out.startswith(NO_PARTIAL):
+    if out.startswith(FAILURES):
         sys.exit(out)
     print(out)
 
@@ -182,7 +182,7 @@ def cmd_batch(a):
         if tri["verdict"] == "skip":
             budget.park(w, budget.load(w), "; ".join(tri["reasons"]), state="skipped")
             out = _try_partial(name, "; ".join(tri["reasons"]))
-            failed += [name] if out.startswith(NO_PARTIAL) else []
+            failed += [name] if out.startswith(FAILURES) else []
             summary.append((name, "no score" if out.startswith("No partial") else "partial", "; ".join(tri["reasons"])[:80]))
             continue
         try:
@@ -192,13 +192,13 @@ def cmd_batch(a):
             summary.append((name, tri["verdict"], f"{len(flags)} measure(s) to read"))
         except Exception as e:      # a spec that cannot be built: skip the bad measures instead of stopping the batch
             out = _try_partial(name, f"build failed ({e})")
-            failed += [name] if out.startswith(NO_PARTIAL) else []
+            failed += [name] if out.startswith(FAILURES) else []
             summary.append((name, "no score" if out.startswith("No partial") else "partial", f"build failed: {str(e)[:60]}"))
     print("\nBATCH SUMMARY")
     for n, v, note in summary:
         print(f"  {n:28} {v:8} {note}")
     if failed:
-        sys.exit(f"{NO_PARTIAL} for: {', '.join(failed)}")
+        sys.exit(f"MuseScore or partial output failed for: {', '.join(failed)}")
 
 
 def run_structure(name, apply_all=False):
@@ -898,6 +898,7 @@ def produce_partial(name, reason, kinds=partial.KINDS, explicit=None):
         project.pop("skipped", None)
         (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
         ctx = f"Why partial: {reason}." + "".join(" Note: " + n + "." for n in project.get("skeleton_notes", []))
+        keep.retire(w, score_names(w, project["title"])[1][0], "a later partial run wrote no score")
         log = write_log(w, partial.report_too_small(project["title"], nmeas, skipped, ctx))
         return (f"No partial score written: only {nmeas - len(skipped)} of {nmeas} measures could be read, below the {partial.MIN_KEPT:.0%} minimum "
                 f"(report in {log}). ")
@@ -911,11 +912,15 @@ def produce_partial(name, reason, kinds=partial.KINDS, explicit=None):
 
 
 NO_PARTIAL = "No partial score could be written"
+NO_PAGES = "Partial score written, but not its page images"
+FAILURES = (NO_PARTIAL, NO_PAGES)
 
 
 def _try_partial(name, reason):
     try:
         return produce_partial(name, reason)
+    except render.PageImageError as e:
+        return f"{NO_PAGES} ({e}). "
     except Exception as e:
         return f"{NO_PARTIAL} ({e}). "
 
@@ -980,6 +985,11 @@ def cmd_deliver(a):
     w = work(a.name)
     project = load_project(a.name)
     full, part = score_names(w, project["title"])
+    if not a.partial and full[0].exists() and not full[1].exists() and not keep.stale(w, full[0]):
+        sys.exit(f"write {full[1]} first (what was fixed, left out and uncertain); {full[0].name} is current. "
+                 "To deliver the partial score instead, add --partial. Nothing was copied.")
+    if a.partial:
+        full = part
     ready = [(s, l) for s, l in (full, part) if s.exists() and l.exists() and not keep.stale(w, s)]   # the finished score goes first
     if not ready:
         for s, l in (full, part):
@@ -1071,6 +1081,7 @@ def main(argv=None):
     p = sub.add_parser("deliver")
     p.add_argument("name")
     p.add_argument("--as", dest="as_name", required=True)
+    p.add_argument("--partial", action="store_true", help="deliver the partial score even when a current finished one has no change log")
     p.add_argument("--force", action="store_true")
     a = ap.parse_args(argv)
     if a.cmd == "init":

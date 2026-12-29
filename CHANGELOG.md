@@ -6,6 +6,7 @@ Code-only. Newest first.
 - `deliver` refuses a score that was not rendered from the latest build, and no longer replaces a change log already in My Scores. Scores rendered before this change need one more `render`.
 - A partial score (`park`, `partial`, a spent budget) is now `<title>.partial.mscz` with `changelog.partial.md`; it no longer replaces the finished score, the full build or your `changelog.md`.
 - `render` and `partial` copy a hand-edited score, style file or partial log to `NAME.kept-N.ext` before replacing it.
+- `deliver` asks for `changelog.md` rather than swapping in the partial for a current finished score; `--partial` picks the partial.
 - A failed or half-finished MuseScore run is reported and exits with an error, instead of passing off the old score or page images as new. `render`, `partial` and `unroll.py` make the new file beside the old one, check it, then swap it in; `unroll.py` also keeps a copy of the output it replaces.
 
 ## 2026-12-17 (repository cleanup)
