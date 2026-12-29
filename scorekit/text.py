@@ -79,26 +79,33 @@ def _spot(mark):
     return mark["m"], mark.get("offset", 0)
 
 
-def keep_hand_chords(project, fresh, enabled=True):
+def keep_hand_chords(project, fresh, enabled=True, was_on=True):
     """The chord marks to use now, without losing hand work. `fresh` is what was just read from the page; with chords off
-    (enabled=False) it only serves to tell hand work from page reads.
-    project["chords_read"] is what the page said last time, so a mark that is not in it was added or changed by hand, and one that
-    is in it but gone was removed by hand (project["chords_removed"]; it is not put back). Returns (marks, hand marks)."""
+    (enabled=False) none of it is placed. `was_on` is the chord switch before this run. Returns (marks, hand marks).
+
+    project["chords_placed"] holds the page chords this put in last time, so any other chord mark is yours (kept in
+    project["chords_hand"]). A mark from either list that is gone was removed by you: it goes in project["chords_removed"]
+    and the page does not put it back. project["chords_ever"] holds
+    every page chord that was ever placed: at a spot with a chord of yours, only those may come back beside it."""
     others = [m for m in project.get("marks", []) if m.get("kind") != "chord"]
     current = [m for m in project.get("marks", []) if m.get("kind") == "chord"]
-    key = lambda m: (*_spot(m), m["text"])
-    last = project.get("chords_read")
-    if last is None:                       # a folder from before this record: compare with the page as read now
-        last = fresh if current else []
-    have, known = {key(m) for m in current}, {key(m) for m in last}
-    hand = [m for m in current if key(m) not in known]
-    removed = [m for m in project.get("chords_removed", []) if key(m) not in have]
-    removed += [m for m in last if key(m) not in have]
-    project["chords_removed"] = removed = list({key(m): m for m in removed}.values())
-    project["chords_read"] = fresh if enabled else []          # what has been placed from the page
-    gone, mine = {key(m) for m in removed}, {_spot(m) for m in hand}
-    # a page chord that is new at a spot of yours gives way to yours; one already there beside it stays
-    keep = [m for m in fresh if key(m) not in gone and (_spot(m) not in mine or key(m) in have)] if enabled else []
+    key = lambda m: (*_spot(m), m.get("staff"), m["text"])
+    keys = lambda marks: {key(m) for m in marks}
+    unique = lambda marks: list({key(m): m for m in marks}.values())
+    have = keys(current)
+    if "chords_placed" in project:
+        placed, removed = project["chords_placed"], project.get("chords_removed", [])
+        removed = unique(removed + [m for m in placed + project.get("chords_hand", []) if key(m) not in have])
+    elif was_on and current:        # a folder from before this record, with chords on: compare with the page as read now
+        placed = [m for m in current if key(m) in keys(fresh)]
+        removed = [m for m in fresh if key(m) not in have]
+    else:                           # nothing was ever placed, or chords were off: nothing missing was removed by hand
+        placed, removed = [], []
+    hand = [m for m in current if key(m) not in keys(placed)]
+    ever = unique(project.get("chords_ever", []) + placed)
+    mine, spots, gone, seen = keys(hand), {_spot(m) for m in hand}, keys(removed), keys(ever)
+    keep = [m for m in unique(fresh) if key(m) not in gone | mine and (_spot(m) not in spots or key(m) in seen)] if enabled else []
+    project.update(chords_placed=keep, chords_hand=hand, chords_removed=removed, chords_ever=unique(ever + keep))
     return others + sorted(keep + hand, key=_spot), hand
 
 

@@ -226,6 +226,7 @@ def run_text(name, lyrics=None, chords=None):
     w = work(name)
     project = load_project(name)
     sw = project.setdefault("text", {"lyrics": True, "chords": True})
+    chords_were_on = sw.get("chords", True)
     if lyrics is not None:
         sw["lyrics"] = lyrics
     if chords is not None:
@@ -261,7 +262,7 @@ def run_text(name, lyrics=None, chords=None):
     chords_found, bad = text.chords_from_sheet(w / "audiveris" / "omr", lay, project["U"])     # read even when off: it shows what is yours
     fresh = text.chord_marks(chords_found, dict(project, marks=[]))
     if sw["chords"]:
-        project["marks"], hand = text.keep_hand_chords(project, fresh)
+        project["marks"], hand = text.keep_hand_chords(project, fresh, was_on=chords_were_on)
         pdf_bars = None
         if project.get("font"):
             ptext = text.pdf_text(w / "in.pdf", _score_layout(w, project), project["piano_staves"])
@@ -274,7 +275,7 @@ def run_text(name, lyrics=None, chords=None):
         if hand:
             report += [f"{len(hand)} chord(s) of yours kept; differing from the page: {len(conflicts)}"] + [f"  {c}" for c in conflicts]
     else:
-        project["marks"], hand = text.keep_hand_chords(project, fresh, enabled=False)
+        project["marks"], hand = text.keep_hand_chords(project, fresh, enabled=False, was_on=chords_were_on)
         report += ["", "## Chords: off" + (f" ({len(hand)} chord(s) you added or changed by hand are kept)" if hand else "")]
     (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
     (w / "text_report.md").write_text("\n".join(report) + "\n", encoding="utf-8")

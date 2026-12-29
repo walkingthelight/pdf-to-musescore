@@ -91,6 +91,112 @@ class HandChords(WorkFolder):
         self.assertIn("m4: yours Am, the page reads A7", out)
 
 
+def mark(m, text):
+    return {"m": m, "staff": "V", "kind": "chord", "text": text}
+
+
+class Sheet:
+    """A project whose chords go through `text` runs, on and off, with hand edits in between."""
+
+    def __init__(self, *page, **project):
+        self.project, self.page = {"marks": [], **project}, [mark(*p) for p in page]
+        self.on = project.pop("on", True)
+
+    def run(self, on=True):
+        self.project["marks"], _ = p2m.text.keep_hand_chords(self.project, list(self.page), enabled=on, was_on=self.on)
+        self.on = on
+        return self.chords()
+
+    def chords(self):
+        return sorted((m["m"], m["text"]) for m in self.project["marks"])
+
+    def add(self, m, text):
+        self.project["marks"].append(mark(m, text))
+
+    def delete(self, m, text):
+        self.project["marks"].remove(mark(m, text))
+
+    def change(self, m, old, new):
+        self.delete(m, old)
+        self.add(m, new)
+
+
+class ChordRecord(unittest.TestCase):
+    def test_a_page_chord_you_also_typed_is_not_doubled(self):
+        s = Sheet((1, "C"))
+        s.run()
+        s.run(on=False)
+        s.add(1, "C")
+        self.assertEqual(s.run(), [(1, "C")])
+
+    def test_the_page_catching_up_with_your_correction_does_not_double_it(self):
+        s = Sheet((2, "F"))
+        s.run()
+        s.change(2, "F", "Fm")
+        s.page = [mark(2, "Fm")]
+        self.assertEqual([s.run(), s.run()], [[(2, "Fm")]] * 2)
+
+    def test_removed_typed_again_and_removed_again_stays_removed(self):
+        s = Sheet((1, "C"), (2, "F"))
+        s.run()
+        s.delete(2, "F")
+        s.run(on=False)
+        s.add(2, "F")
+        self.assertEqual(s.run(), [(1, "C"), (2, "F")])
+        s.delete(2, "F")
+        self.assertEqual(s.run(), [(1, "C")])
+
+    def test_the_chord_beside_a_correction_survives_off_and_on(self):
+        s = Sheet((1, "C"), (1, "G"))
+        s.run()
+        s.change(1, "G", "G7")
+        s.run()
+        s.run(on=False)
+        self.assertEqual([s.run(), s.run()], [[(1, "C"), (1, "G7")]] * 2)
+
+    def test_an_old_folder_with_chords_off_marks_nothing_removed(self):
+        s = Sheet((1, "C"), (2, "F"), on=False)
+        s.add(4, "Am")
+        s.run(on=False)
+        self.assertEqual(s.run(), [(1, "C"), (2, "F"), (4, "Am")])
+
+    def test_a_page_chord_that_never_got_in_is_not_counted_as_removed(self):
+        s = Sheet()
+        s.run()
+        s.add(1, "Am")
+        s.page = [mark(1, "A")]
+        s.run()
+        self.assertEqual(s.run(), [(1, "Am")])
+        s.delete(1, "Am")
+        self.assertEqual(s.run(), [(1, "A")])
+
+    def test_random_edits_and_runs_never_lose_double_or_revive(self):
+        import random
+        texts = ("C", "F", "G", "Am")
+        for seed in range(3000):
+            rng = random.Random(seed)
+            s = Sheet(*{(rng.randint(1, 3), rng.choice(texts)) for _ in range(rng.randint(0, 4))})
+            yours, gone = set(), set()                  # chords typed by hand, and chords deleted by hand
+            s.run()
+            for _ in range(8):
+                have = s.chords()
+                if have and rng.random() < 0.3:
+                    one = rng.choice(have)
+                    s.delete(*one)
+                    yours.discard(one)
+                    gone.add(one)
+                elif rng.random() < 0.3:
+                    one = (rng.randint(1, 3), rng.choice(texts))
+                    if one not in have:
+                        s.add(*one)
+                        yours.add(one)
+                        gone.discard(one)
+                got = s.run(on=rng.random() < 0.7)
+                self.assertEqual(len(got), len(set(got)), seed)
+                self.assertLessEqual(yours, set(got), seed)
+                self.assertFalse(gone & set(got), seed)
+
+
 class NeverBuilt(WorkFolder):
     def test_render_warns_and_deliver_refuses(self):
         self.finish()
