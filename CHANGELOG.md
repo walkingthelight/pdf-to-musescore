@@ -4,6 +4,8 @@ Code-only. Newest first.
 ## 2026-12-29 (safety fixes)
 ### Fixed
 - `deliver` refuses a score that was not rendered from the latest build, and no longer replaces a change log already in My Scores. Scores rendered before this change need one more `render`.
+- A partial score (`park`, `partial`, a spent budget) is now `<title>.partial.mscz` with `changelog.partial.md`; it no longer replaces the finished score, the full build or your `changelog.md`.
+- `render` and `partial` copy a hand-edited score, style file or partial log to `NAME.kept-N.ext` before replacing it.
 
 ## 2026-12-17 (repository cleanup)
 ### Added

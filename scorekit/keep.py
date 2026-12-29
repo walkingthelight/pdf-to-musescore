@@ -4,6 +4,7 @@ written.json: {file name: {"sha": hash of the file as written, "source": MusicXM
 """
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 RECORD = "written.json"
@@ -33,12 +34,27 @@ def stale(w, score):
     entry = records(w).get(Path(score).name)
     if not entry or "build" not in entry:
         return "there is no record of which build it came from"
-    source = Path(w) / entry["source"]
+    source, full = Path(w) / entry["source"], Path(w) / "out.musicxml"
     if not source.exists() or digest(source) != entry["build"]:
         return "it was rendered before the latest build"
+    if source.name != full.name and full.exists() and full.stat().st_mtime > source.stat().st_mtime:
+        return "it is a partial score and a full build has been run since"
     return None
 
 
 def hand_edited(w, path):
     """True when the file is not the one the tool wrote."""
     return records(w).get(Path(path).name, {}).get("sha") != digest(path)
+
+
+def preserve(w, path):
+    """Call before overwriting `path`. A file the tool did not write as it stands is copied to NAME.kept-N.ext first; says so."""
+    path = Path(path)
+    if not path.exists() or not hand_edited(w, path):
+        return None
+    n = 1
+    while (copy := path.with_name(f"{path.stem}.kept-{n}{path.suffix}")).exists():
+        n += 1
+    shutil.copy2(path, copy)
+    print(f"{path.name} was edited by hand, or made before this check existed: kept a copy as {copy.name}")
+    return copy
