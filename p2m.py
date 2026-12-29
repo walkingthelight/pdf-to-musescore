@@ -17,12 +17,14 @@ Subcommands (NAME = work folder under paths.PDF_TO_MUSESCORE):
   build NAME      spec_auto.txt + overrides.txt -> spec_final.txt, out.musicxml; runs the structure checks
   check NAME      structure; pitches (vector: music-font glyphs; scans: heads Audiveris detected); rhythm (note onsets vs note-head
                   columns); tuplets (printed 3s vs triplet groups); writes review.html
-  render NAME     out.musicxml -> <title>.mscz and page PNGs. A score or style file you edited by hand is copied to NAME.kept-N.ext first
+  render NAME     out.musicxml -> <title>.mscz and page PNGs. A score or style file you edited by hand is copied to NAME.kept-N.ext first.
+                  Warns when overrides.txt, lyric_fixes.txt, spec_auto.txt or project.json changed since the last build (deliver refuses)
   crops NAME M..  PDF crops for Audiveris measure numbers M (for reading a measure by eye)
   strips NAME [--per-image 3] [--ruler]   one strip per system from in.pdf, labelled with page / system / how many bars Audiveris found there,
                   stacked into NAME/strips/strips_NN.png (single-melody lead sheets; for reading a whole page by eye)
   (check also writes review.html: the PDF crop and spec text of every flagged measure, so only those need reading by eye)
-  text NAME [--lyrics on|off] [--chords on|off]   the text stage (on by default): lyrics into the spec, chord symbols into marks; writes text_report.md
+  text NAME [--lyrics on|off] [--chords on|off]   the text stage (on by default): lyrics into the spec, chord symbols into marks; writes text_report.md.
+                  Chords you added, changed or removed by hand in project.json stay that way, and text_report.md lists yours that differ from the page
   lyrics NAME   proofread the captured lyrics (capitalization, punctuation): text-layer fixes for vector PDFs into lyric_fixes_auto.txt,
                 rule checks, and lyrics_proof.html (PDF crop of each system above the captured lines; read it, a scan has no other check).
                 Your corrections go in lyric_fixes.txt (`m12 L1 n2: Bells,`) and survive every rebuild (ADR 0014)
@@ -258,13 +260,22 @@ def run_text(name, lyrics=None, chords=None):
         report.append("## Lyrics: off")
     if sw["chords"]:
         chords_found, bad = text.chords_from_sheet(w / "audiveris" / "omr", lay, project["U"])
-        project["marks"] = text.chord_marks(chords_found, project)
+        fresh = [m for m in text.chord_marks(chords_found, dict(project, marks=[]))]
+        project["marks"], hand = text.keep_hand_chords(project, fresh)
+        pdf_bars = None
+        if project.get("font"):
+            ptext = text.pdf_text(w / "in.pdf", _score_layout(w, project), project["piano_staves"])
+            idx = project.get("stack_map") or [n for n in range(1, project["nmeas"] + 1) if n not in project["skip_stacks"]]
+            pdf_bars = {n: ptext.get(s, {}).get("chords", []) for n, s in enumerate(idx, 1)}
+        conflicts = text.chord_conflicts(hand, fresh, pdf_bars)
         gaps = text.chord_gaps(project["marks"], nscored)
         report += ["", f"## Chords: {len(chords_found)} read" + (f", {len(bad)} unparsed {bad}" if bad else ""),
                    "runs of 3 or more measures with no chord (Audiveris probably dropped some): " + (", ".join(f"m{a}-m{b}" for a, b in gaps) or "none")]
+        if hand:
+            report += [f"{len(hand)} chord(s) of yours kept; differing from the page: {len(conflicts)}"] + [f"  {c}" for c in conflicts]
     else:
-        project["marks"] = [m for m in project.get("marks", []) if m.get("kind") != "chord"]
-        report += ["", "## Chords: off"]
+        project["marks"], hand = text.keep_hand_chords(project, [], enabled=False)
+        report += ["", "## Chords: off" + (f" ({len(hand)} chord(s) you added or changed by hand are kept)" if hand else "")]
     (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
     (w / "text_report.md").write_text("\n".join(report) + "\n", encoding="utf-8")
     print("\n".join(report))
@@ -665,6 +676,7 @@ def do_build(name, tag=""):
     (w / f"spec_final{tag}.txt").write_text(spec.write_lines(sp, staves, project["nmeas"]), encoding="utf-8")
     tree = builder.build(project, sp)
     tree.write(w / f"out{tag}.musicxml", encoding="UTF-8", xml_declaration=True)
+    keep.note(w, w / f"out{tag}.musicxml", built_from=keep.inputs(w))
     print(f"built {project['nmeas']} measures; {len(touched)} override lines applied; {n} unmatched slur marks dropped"
           + (f"; {len(project['skipped'])} measure(s) skipped whole" if project.get("skipped") else ""))
     return project
@@ -820,6 +832,9 @@ def cmd_render(a):
     source = w / "out.musicxml"
     if not source.exists():
         sys.exit(f"{a.name} has no out.musicxml: run `build {a.name}` first (nothing was changed)")
+    if changed := keep.unbuilt(w, source):
+        print(f"WARNING: {', '.join(changed)} changed since the last build, so this render leaves those changes out. "
+              f"Run `build {a.name}`, then render again.")
     try:
         out, pages = write_score(w, project["title"], source, partial.is_partial(source.read_text(encoding="utf-8")))
     except render.MuseScoreError as e:
@@ -875,6 +890,7 @@ def produce_partial(name, reason, kinds=partial.KINDS, explicit=None):
     a change log is written. Returns a one-line summary. Skeleton projects (Audiveris exported nothing) skip every measure."""
     w = work(name)
     project = load_project(name)
+    keep.retire(w, score_names(w, project["title"])[1][0], "a later partial run did not finish")     # until this one writes it
     nmeas = project["nmeas"] - len(project["skip_stacks"])
     unverified = []
     if project.get("skeleton"):
@@ -985,21 +1001,40 @@ def cmd_deliver(a):
     w = work(a.name)
     project = load_project(a.name)
     full, part = score_names(w, project["title"])
-    if not a.partial and full[0].exists() and not full[1].exists() and not keep.stale(w, full[0]):
-        sys.exit(f"write {full[1]} first (what was fixed, left out and uncertain); {full[0].name} is current. "
-                 "To deliver the partial score instead, add --partial. Nothing was copied.")
+
+    def refuse_unbuilt(score):
+        source = w / keep.records(w).get(score.name, {}).get("source", "out.musicxml")
+        if changed := keep.unbuilt(w, source):
+            again = f"`partial {a.name}`" if score == part[0] else f"`build {a.name}` and `render {a.name}`"
+            other = " To deliver the partial score instead, add --partial." if score == full[0] and part[0].exists() else ""
+            sys.exit(f"{', '.join(changed)} changed since the last build, so {score.name} lacks those corrections. Run {again}, "
+                     f"then deliver.{other} Nothing was copied.")
+
+    def refuse_stale(score):
+        if why := keep.stale(w, score):
+            again = f"`partial {a.name}` again" if score == part[0] else f"`render {a.name}` again"
+            sys.exit(f"{score.name} may not match the score as it is now: {why}. Run {again} (add --force if "
+                     f"{a.name} is parked or done), then deliver. Nothing was copied.")
+
     if a.partial:
+        if not part[0].exists():
+            sys.exit(f"there is no partial score: run `partial {a.name}` first (nothing copied)")
         full = part
+    elif full[0].exists():
+        refuse_unbuilt(full[0])
+        if not full[1].exists() and not keep.stale(w, full[0]):
+            other = " To deliver the partial score instead, add --partial." if part[0].exists() else ""
+            sys.exit(f"write {full[1]} first (what was fixed, left out and uncertain); {full[0].name} is current.{other} Nothing was copied.")
     ready = [(s, l) for s, l in (full, part) if s.exists() and l.exists() and not keep.stale(w, s)]   # the finished score goes first
     if not ready:
         for s, l in (full, part):
-            if s.exists() and keep.stale(w, s):
-                sys.exit(f"{s.name} may not match the score as it is now: {keep.stale(w, s)}. Run `render {a.name}` again (add --force if "
-                         f"{a.name} is parked or done), then deliver. Nothing was copied.")
+            if s.exists():
+                refuse_stale(s)
         if full[0].exists():
             sys.exit(f"write {full[1]} first (what was fixed, left out and uncertain)")
         sys.exit(f"{full[0].name} has not been rendered: run `render {a.name}` first (nothing copied)")
     src, log = ready[0]
+    refuse_unbuilt(src)
     if src == part[0]:
         print(f"note: delivering the partial score {src.name}" + (f"; {full[0].name} is not finished and current" if full[0].exists() else ""))
     dst, dst_log = paths.MY_SCORES / (a.as_name + ".mscz"), paths.MY_SCORES / (a.as_name + " change log.md")

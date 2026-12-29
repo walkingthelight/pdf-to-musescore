@@ -75,6 +75,45 @@ def chord_marks(chords, project):
     return marks
 
 
+def _spot(mark):
+    return mark["m"], mark.get("offset", 0)
+
+
+def keep_hand_chords(project, fresh, enabled=True):
+    """The chord marks to use now, without losing hand work. `fresh` is what was just read from the page ([] with chords off).
+    project["chords_read"] is what the page said last time, so a mark that is not in it was added or changed by hand, and one that
+    is in it but gone was removed by hand (project["chords_removed"]; it is not put back). Returns (marks, hand marks)."""
+    others = [m for m in project.get("marks", []) if m.get("kind") != "chord"]
+    current = [m for m in project.get("marks", []) if m.get("kind") == "chord"]
+    key = lambda m: (*_spot(m), m["text"])
+    last = project.get("chords_read")
+    if last is None:                       # a folder from before this record: compare with the page as read now
+        last = fresh if current else []
+    have, known = {key(m) for m in current}, {key(m) for m in last}
+    hand = [m for m in current if key(m) not in known]
+    removed = [m for m in project.get("chords_removed", []) if key(m) not in have]
+    removed += [m for m in last if key(m) not in have]
+    project["chords_removed"] = removed = list({key(m): m for m in removed}.values())
+    project["chords_read"] = fresh
+    taken = {_spot(m) for m in hand} | {key(m) for m in removed}
+    keep = [m for m in fresh if _spot(m) not in taken and key(m) not in taken] if enabled else []
+    return others + sorted(keep + hand, key=_spot), hand
+
+
+def chord_conflicts(hand, fresh, pdf_bars=None):
+    """Lines for hand chords that differ from the page. pdf_bars {measure: [text]} is the PDF's own text layer (vector PDFs);
+    without it the comparison is with what Audiveris read at the same spot."""
+    out = []
+    for m in sorted(hand, key=_spot):
+        if pdf_bars is not None:
+            page = pdf_bars.get(m["m"], [])
+        else:
+            page = [r["text"] for r in fresh if _spot(r) == _spot(m)]
+        if m["text"] not in page:
+            out.append(f"m{m['m']}: yours {m['text']}, the page reads {', '.join(page) or 'no chord'}")
+    return out
+
+
 def chord_gaps(marks, nmeas, run=3):
     """Measure runs of `run` or more with no chord symbol, when the score has chords at all: where Audiveris probably dropped some."""
     have = sorted({m["m"] for m in marks if m.get("kind") == "chord"})
