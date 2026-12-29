@@ -62,6 +62,23 @@ class HandChords(WorkFolder):
         self.run_cmd("text", "tune", "--chords", "on")
         self.assertEqual(self.chords(), [(1, "C"), (2, "Fm"), (4, "Am")])
 
+    def test_chords_off_in_a_folder_from_before_the_record(self):
+        self.edit_marks(lambda marks: [{"m": m, "staff": "V", "kind": "chord", "text": t} for m, t in ((1, "C"), (2, "Fm"))])
+        out = self.run_cmd("text", "tune", "--chords", "off")
+        self.assertEqual(self.chords(), [(2, "Fm")])                    # only the hand correction stays
+        self.assertIn("1 chord(s) you added", out)
+        self.run_cmd("text", "tune", "--chords", "on")
+        self.assertEqual(self.chords(), [(1, "C"), (2, "Fm")])          # bar 3 stays removed
+
+    def test_correcting_one_of_two_chords_at_a_spot_keeps_the_other(self):
+        two = [(1, 0, "C"), (1, 0, "G")]
+        with mock.patch.object(p2m.text, "chords_from_sheet", lambda *a: (list(two), [])):
+            self.run_cmd("text", "tune")
+            self.edit_marks(lambda marks: [dict(m, text="G7") if m["text"] == "G" else m for m in marks])
+            for _ in range(3):
+                self.run_cmd("text", "tune")
+                self.assertEqual(self.chords(), [(1, "C"), (1, "G7")])
+
     def test_conflicts_use_the_pdf_text_layer_when_there_is_one(self):
         project = self.project()
         project["font"] = "Doremi"

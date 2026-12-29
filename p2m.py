@@ -258,9 +258,9 @@ def run_text(name, lyrics=None, chords=None):
         report.append("Audiveris OCR reads lyrics from the page image; a label such as a character name in front of the first word can swallow it. Proofread against the PDF.")
     else:
         report.append("## Lyrics: off")
+    chords_found, bad = text.chords_from_sheet(w / "audiveris" / "omr", lay, project["U"])     # read even when off: it shows what is yours
+    fresh = text.chord_marks(chords_found, dict(project, marks=[]))
     if sw["chords"]:
-        chords_found, bad = text.chords_from_sheet(w / "audiveris" / "omr", lay, project["U"])
-        fresh = [m for m in text.chord_marks(chords_found, dict(project, marks=[]))]
         project["marks"], hand = text.keep_hand_chords(project, fresh)
         pdf_bars = None
         if project.get("font"):
@@ -274,7 +274,7 @@ def run_text(name, lyrics=None, chords=None):
         if hand:
             report += [f"{len(hand)} chord(s) of yours kept; differing from the page: {len(conflicts)}"] + [f"  {c}" for c in conflicts]
     else:
-        project["marks"], hand = text.keep_hand_chords(project, [], enabled=False)
+        project["marks"], hand = text.keep_hand_chords(project, fresh, enabled=False)
         report += ["", "## Chords: off" + (f" ({len(hand)} chord(s) you added or changed by hand are kept)" if hand else "")]
     (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
     (w / "text_report.md").write_text("\n".join(report) + "\n", encoding="utf-8")

@@ -80,7 +80,8 @@ def _spot(mark):
 
 
 def keep_hand_chords(project, fresh, enabled=True):
-    """The chord marks to use now, without losing hand work. `fresh` is what was just read from the page ([] with chords off).
+    """The chord marks to use now, without losing hand work. `fresh` is what was just read from the page; with chords off
+    (enabled=False) it only serves to tell hand work from page reads.
     project["chords_read"] is what the page said last time, so a mark that is not in it was added or changed by hand, and one that
     is in it but gone was removed by hand (project["chords_removed"]; it is not put back). Returns (marks, hand marks)."""
     others = [m for m in project.get("marks", []) if m.get("kind") != "chord"]
@@ -94,9 +95,10 @@ def keep_hand_chords(project, fresh, enabled=True):
     removed = [m for m in project.get("chords_removed", []) if key(m) not in have]
     removed += [m for m in last if key(m) not in have]
     project["chords_removed"] = removed = list({key(m): m for m in removed}.values())
-    project["chords_read"] = fresh
-    taken = {_spot(m) for m in hand} | {key(m) for m in removed}
-    keep = [m for m in fresh if _spot(m) not in taken and key(m) not in taken] if enabled else []
+    project["chords_read"] = fresh if enabled else []          # what has been placed from the page
+    gone, mine = {key(m) for m in removed}, {_spot(m) for m in hand}
+    # a page chord that is new at a spot of yours gives way to yours; one already there beside it stays
+    keep = [m for m in fresh if key(m) not in gone and (_spot(m) not in mine or key(m) in have)] if enabled else []
     return others + sorted(keep + hand, key=_spot), hand
 
 
