@@ -79,24 +79,42 @@ def _spot(mark):
     return mark["m"], mark.get("offset", 0)
 
 
-def keep_hand_chords(project, fresh, enabled=True, was_on=True):
+def _stack_of(m, skips):
+    """The page stack behind score measure `m`, when the stacks in `skips` are left out of the score."""
+    for k in sorted(skips):
+        if k <= m:
+            m += 1
+    return m
+
+
+def keep_hand_chords(project, fresh, enabled=True, was_on=False):
     """The chord marks to use now, without losing hand work. `fresh` is what was just read from the page; with chords off
-    (enabled=False) none of it is placed. `was_on` is the chord switch before this run. Returns (marks, hand marks).
+    (enabled=False) none of it is placed. `was_on` says an earlier run had chords on. Returns (marks, hand marks).
 
     project["chords_placed"] holds the page chords this put in last time, so any other chord mark is yours (kept in
     project["chords_hand"]). A mark from either list that is gone was removed by you: it goes in project["chords_removed"]
-    and the page does not put it back. project["chords_ever"] holds
-    every page chord that was ever placed: at a spot with a chord of yours, only those may come back beside it."""
+    and the page does not put it back. project["chords_ever"] holds every page chord that was ever placed: at a spot with
+    a chord of yours, only those may come back beside it. These records count page stacks, not score measures, so that a
+    change to skip_stacks (the last one is in project["chords_skips"]) does not move them; a chord of yours on a skipped
+    stack waits in chords_hand until the stack is back."""
+    skips = set(project.get("skip_stacks", []))
+    before = set(project.get("chords_skips", skips))
+    paged = lambda marks, sk: [dict(m, m=_stack_of(m["m"], sk)) for m in marks]
+    scored = lambda marks: [dict(m, m=m["m"] - sum(k < m["m"] for k in skips)) for m in marks if m["m"] not in skips]
     others = [m for m in project.get("marks", []) if m.get("kind") != "chord"]
-    current = [m for m in project.get("marks", []) if m.get("kind") == "chord"]
-    key = lambda m: (*_spot(m), m.get("staff"), m["text"])
+    current = paged([m for m in project.get("marks", []) if m.get("kind") == "chord"], before)
+    fresh = paged(fresh, skips)
+    key = lambda m: (*_spot(m), m["text"])
     keys = lambda marks: {key(m) for m in marks}
     unique = lambda marks: list({key(m): m for m in marks}.values())
+    waiting = [m for m in project.get("chords_hand", []) if m["m"] in before]
+    current += waiting
     have = keys(current)
     if "chords_placed" in project:
         placed, removed = project["chords_placed"], project.get("chords_removed", [])
-        removed = unique(removed + [m for m in placed + project.get("chords_hand", []) if key(m) not in have])
-    elif was_on and current:        # a folder from before this record, with chords on: compare with the page as read now
+        removed = unique(removed + [m for m in placed + project.get("chords_hand", [])
+                                    if key(m) not in have and m["m"] not in before])
+    elif was_on:                    # a folder from before this record, with chords on: compare with the page as read now
         placed = [m for m in current if key(m) in keys(fresh)]
         removed = [m for m in fresh if key(m) not in have]
     else:                           # nothing was ever placed, or chords were off: nothing missing was removed by hand
@@ -105,8 +123,9 @@ def keep_hand_chords(project, fresh, enabled=True, was_on=True):
     ever = unique(project.get("chords_ever", []) + placed)
     mine, spots, gone, seen = keys(hand), {_spot(m) for m in hand}, keys(removed), keys(ever)
     keep = [m for m in unique(fresh) if key(m) not in gone | mine and (_spot(m) not in spots or key(m) in seen)] if enabled else []
-    project.update(chords_placed=keep, chords_hand=hand, chords_removed=removed, chords_ever=unique(ever + keep))
-    return others + sorted(keep + hand, key=_spot), hand
+    project.update(chords_placed=keep, chords_hand=hand, chords_removed=removed, chords_ever=unique(ever + keep),
+                   chords_skips=sorted(skips))
+    return others + sorted(scored(keep + hand), key=_spot), scored(hand)
 
 
 def chord_conflicts(hand, fresh, pdf_bars=None):

@@ -225,8 +225,8 @@ def run_text(name, lyrics=None, chords=None):
     """Text stage: lyrics (into spec_auto.txt tokens) and chord symbols (into project marks), each with an on/off switch."""
     w = work(name)
     project = load_project(name)
+    chords_were_on = "text" in project and project["text"].get("chords", True)
     sw = project.setdefault("text", {"lyrics": True, "chords": True})
-    chords_were_on = sw.get("chords", True)
     if lyrics is not None:
         sw["lyrics"] = lyrics
     if chords is not None:

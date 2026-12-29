@@ -20,7 +20,7 @@ def records(w):
 
 
 # project.json keys the tool keeps for itself: a change to them is not a correction that needs a build
-BOOKKEEPING = ("skipped", "chords_placed", "chords_hand", "chords_removed", "chords_ever")
+BOOKKEEPING = ("skipped", "chords_placed", "chords_hand", "chords_removed", "chords_ever", "chords_skips")
 
 
 def inputs(w):

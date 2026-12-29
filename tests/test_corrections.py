@@ -49,7 +49,14 @@ class HandChords(WorkFolder):
         self.assertIn("m4: yours Am, the page reads no chord", out)
         self.assertIn("m2: yours Fm", (self.w / "text_report.md").read_text(encoding="utf-8"))
 
+    def ran_before(self):
+        """As a folder looks after a `text` run by the version that kept no record."""
+        project = self.project()
+        project["text"] = {"lyrics": True, "chords": True}
+        (self.w / "project.json").write_text(json.dumps(project), encoding="utf-8")
+
     def test_hand_chords_survive_in_a_folder_from_before_the_record(self):
+        self.ran_before()
         self.edit_marks(lambda marks: [{"m": 1, "staff": "V", "kind": "chord", "text": "C"}, {"m": 2, "staff": "V", "kind": "chord", "text": "Fm"}])
         self.run_cmd("text", "tune")
         self.assertEqual(self.chords(), [(1, "C"), (2, "Fm")])
@@ -63,6 +70,7 @@ class HandChords(WorkFolder):
         self.assertEqual(self.chords(), [(1, "C"), (2, "Fm"), (4, "Am")])
 
     def test_chords_off_in_a_folder_from_before_the_record(self):
+        self.ran_before()
         self.edit_marks(lambda marks: [{"m": m, "staff": "V", "kind": "chord", "text": t} for m, t in ((1, "C"), (2, "Fm"))])
         out = self.run_cmd("text", "tune", "--chords", "off")
         self.assertEqual(self.chords(), [(2, "Fm")])                    # only the hand correction stays
@@ -100,7 +108,7 @@ class Sheet:
 
     def __init__(self, *page, **project):
         self.project, self.page = {"marks": [], **project}, [mark(*p) for p in page]
-        self.on = project.pop("on", True)
+        self.on = project.pop("on", False)     # True: an earlier run had chords on
 
     def run(self, on=True):
         self.project["marks"], _ = p2m.text.keep_hand_chords(self.project, list(self.page), enabled=on, was_on=self.on)
@@ -169,6 +177,42 @@ class ChordRecord(unittest.TestCase):
         self.assertEqual(s.run(), [(1, "Am")])
         s.delete(1, "Am")
         self.assertEqual(s.run(), [(1, "A")])
+
+    def test_an_old_folder_with_every_chord_deleted_stays_empty(self):
+        s = Sheet((1, "C"), (2, "F"), on=True)
+        self.assertEqual([s.run(), s.run()], [[], []])
+
+    def test_skipping_a_bar_later_keeps_the_record_on_the_same_bars(self):
+        s = Sheet((1, "Am"), (3, "C"), (4, "C"))
+        s.run()
+        s.delete(3, "C")
+        s.add(4, "G")
+        s.run()
+        s.project["skip_stacks"] = [2]
+        s.page = [mark(1, "Am"), mark(2, "C"), mark(3, "C")]
+        self.assertEqual(s.run(), [(1, "Am"), (3, "C"), (3, "G")])
+        s.project["skip_stacks"] = []
+        s.page = [mark(1, "Am"), mark(3, "C"), mark(4, "C")]
+        self.assertEqual(s.run(), [(1, "Am"), (4, "C"), (4, "G")])
+
+    def test_your_chord_on_a_skipped_bar_comes_back_with_the_bar(self):
+        s = Sheet()
+        s.run()
+        s.add(3, "G")
+        s.run()
+        s.project["skip_stacks"] = [3]
+        self.assertEqual([s.run(), s.run()], [[], []])
+        s.project["skip_stacks"] = []
+        self.assertEqual(s.run(), [(3, "G")])
+
+    def test_renaming_the_staff_does_not_bring_back_a_deleted_chord(self):
+        s = Sheet((1, "C"), (2, "F"))
+        s.run()
+        s.delete(2, "F")
+        s.run()
+        for m in s.project["marks"] + s.page:
+            m["staff"] = "S"
+        self.assertEqual(s.run(), [(1, "C")])
 
     def test_random_edits_and_runs_never_lose_double_or_revive(self):
         import random
