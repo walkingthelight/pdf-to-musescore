@@ -14,3 +14,13 @@ _local_data/
 
 # hand transcriptions contain full note-by-note score data
 manual_transcriptions/
+
+# MIDI, scores, scans and databases never go in git
+*.mid
+*.midi
+*.mscx
+*.xml
+*.db
+*.sqlite
+*.sqlite3
+*.png
