@@ -1,6 +1,10 @@
 # Changelog
 Code-only. Newest first.
 
+## 2026-12-29 (safety fixes)
+### Fixed
+- `deliver` refuses a score that was not rendered from the latest build, and no longer replaces a change log already in My Scores. Scores rendered before this change need one more `render`.
+
 ## 2026-12-17 (repository cleanup)
 ### Added
 - MIT `LICENSE`; README rewritten (what it's for, quick start, how it works, configuration); this changelog.

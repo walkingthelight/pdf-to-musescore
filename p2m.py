@@ -38,7 +38,8 @@ Subcommands (NAME = work folder under paths.PDF_TO_MUSESCORE):
   batch PDF..  [--piano N]   init + build + check for each file with no eye-reading; prints what each one needs
   Budget (ADR 0008): 20 min since init, 6 build rounds, or overrides on over 25% of measures parks the score: build / render /
   deliver then refuse (--force overrides) and PARKED.md lists the open measures.
-  deliver NAME --as "File name"   copy the .mscz and NAME/changelog.md into My Scores (never overwrites)
+  deliver NAME --as "File name"   copy the .mscz and NAME/changelog.md into My Scores (never overwrites). Refuses a .mscz that was not
+                  rendered from the latest build (written.json records which build each render came from): render again first
 Edit project.json (meter/key/clef maps, repeats, marks, skip_stacks) and overrides.txt (spec lines that replace a voice;
 `DELETE` removes one); rerun build. Lyrics, chord symbols and articulations are not handled here.
 
@@ -54,7 +55,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import paths
-from scorekit import align, budget, builder, checks, fonts, grid, lyrics, omr, partial, prep, quartets, render, review, spec, structure, text, triage
+from scorekit import align, budget, builder, checks, fonts, grid, keep, lyrics, omr, partial, prep, quartets, render, review, spec, structure, text, triage
 
 
 def work(name):
@@ -781,6 +782,7 @@ def cmd_render(a):
     w = work(a.name)
     project = load_project(a.name)
     out = render.to_mscz(w / "out.musicxml", w / (project["title"] + ".mscz"))
+    keep.note(w, out, w / "out.musicxml")
     pages = render.render_pages(out, w / "render")
     print(out, f"+ {len(pages)} page image(s) in {w}")
 
@@ -863,6 +865,7 @@ def produce_partial(name, reason, kinds=partial.KINDS, explicit=None):
     (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
     do_build(name)
     out = render.to_mscz(w / "out.musicxml", w / (project["title"] + ".mscz"))
+    keep.note(w, out, w / "out.musicxml")
     render.render_pages(out, w / "render")
     ctx = f"Why partial: {reason}." + "".join(" Note: " + n + "." for n in project.get("skeleton_notes", []))
     (w / "changelog.md").write_text(partial.report(project["title"], nmeas, skipped, ctx, unverified), encoding="utf-8")
@@ -936,11 +939,20 @@ def cmd_deliver(a):
     if not log.exists():
         sys.exit("write " + str(log) + " first (what was fixed, left out and uncertain)")
     src = w / (project["title"] + ".mscz")
-    dst = paths.MY_SCORES / (a.as_name + ".mscz")
-    if dst.exists():
-        sys.exit(f"{dst.name} already exists in My Scores; choose another --as name (nothing copied)")
+    if not src.exists():
+        sys.exit(f"{src.name} has not been rendered: run `render {a.name}` first (nothing copied)")
+    why = keep.stale(w, src)
+    if why:
+        sys.exit(f"{src.name} may not match the score as it is now: {why}. Run `render {a.name}` again (add --force if {a.name} is parked "
+                 "or done), then deliver. Nothing was copied.")
+    dst, dst_log = paths.MY_SCORES / (a.as_name + ".mscz"), paths.MY_SCORES / (a.as_name + " change log.md")
+    taken = [d.name for d in (dst, dst_log) if d.exists()]
+    if taken:
+        sys.exit(f"{' and '.join(taken)} already exists in My Scores; choose another --as name (nothing copied)")
+    if keep.hand_edited(w, src):
+        print(f"note: {src.name} was changed since render (edited by hand?); delivering it as it is")
     shutil.copy(src, dst)
-    shutil.copy(log, paths.MY_SCORES / (a.as_name + " change log.md"))
+    shutil.copy(log, dst_log)
     print("delivered", dst)
 
 
