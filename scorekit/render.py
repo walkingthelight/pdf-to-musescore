@@ -1,7 +1,11 @@
 """MuseScore 4 command-line wrappers and review images: convert MusicXML to .mscz, render pages to PNG, and build
 side-by-side crops (PDF vs score) labelled with measure numbers.
 """
+import os
 import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 import paths
@@ -18,19 +22,67 @@ DEFAULT_STYLE = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
+class MuseScoreError(RuntimeError):
+    """MuseScore did not produce a usable file; whatever was there before is untouched."""
+
+
+class PageImageError(MuseScoreError):
+    """The score is fine; only its page images failed."""
+
+
+def check_output(path):
+    """Raise MuseScoreError unless `path` is a whole file. The exit status is no guide: MuseScore can crash after a good save."""
+    path = Path(path)
+    if not path.exists() or not path.stat().st_size:
+        raise MuseScoreError(f"MuseScore produced no file for {path.name}")
+    suffix = path.suffix.lower()
+    if suffix in (".musicxml", ".xml", ".mscx"):
+        try:
+            ET.parse(path)
+        except ET.ParseError as e:
+            raise MuseScoreError(f"MuseScore wrote a damaged score for {path.name} ({e})")
+    if suffix == ".mxl" and not (zipfile.is_zipfile(path) and zipfile.ZipFile(path).testzip() is None):
+        raise MuseScoreError(f"MuseScore wrote a damaged score for {path.name}")
+    if suffix == ".mscz":
+        try:
+            with zipfile.ZipFile(path) as z:
+                scores = [n for n in z.namelist() if n.endswith(".mscx")]
+                if z.testzip() is not None or not scores:
+                    raise MuseScoreError(f"MuseScore wrote a damaged score for {path.name}")
+                ET.fromstring(z.read(scores[0]))
+        except (zipfile.BadZipFile, ET.ParseError) as e:
+            raise MuseScoreError(f"MuseScore wrote a damaged score for {path.name} ({e})")
+
+
 def to_mscz(musicxml, mscz, style_text=DEFAULT_STYLE):
-    """Convert (always `-f`: without it measure-length warnings crash the importer). Judged by the file existing."""
-    style = Path(mscz).with_suffix(".mss")
-    style.write_text(style_text, encoding="utf-8")
-    subprocess.run([MSCORE, "-f", "-S", str(style), "-o", str(mscz), str(musicxml)], capture_output=True)
-    if not Path(mscz).exists():
-        raise RuntimeError("MuseScore produced no file for " + str(musicxml))
-    return Path(mscz)
+    """Convert (always `-f`: without it measure-length warnings crash the importer). The new file is made beside the old one,
+    checked, then swapped in, so a failure leaves the old score and style as they were."""
+    mscz = Path(mscz)
+    with tempfile.TemporaryDirectory(prefix="tmp", dir=mscz.parent) as tmp:
+        new, style = Path(tmp) / mscz.name, Path(tmp) / mscz.with_suffix(".mss").name
+        style.write_text(style_text, encoding="utf-8")
+        subprocess.run([MSCORE, "-f", "-S", str(style), "-o", str(new), str(musicxml)], capture_output=True)
+        check_output(new)
+        os.replace(style, mscz.with_suffix(".mss"))
+        os.replace(new, mscz)
+    return mscz
 
 
 def render_pages(mscz, png_stem, dpi=80):
-    subprocess.run([MSCORE, "-f", "-r", str(dpi), "-o", str(png_stem) + ".png", str(mscz)], capture_output=True)
-    return sorted(Path(png_stem).parent.glob(Path(png_stem).name + "-*.png"))
+    """Page images of `mscz` as <png_stem>-N.png, replacing the earlier set only after a clean run with whole images. Unlike a
+    score, a set of pages cannot be checked for completeness, so here a non-zero exit counts as failure."""
+    png_stem = Path(png_stem)
+    with tempfile.TemporaryDirectory(prefix="tmp", dir=png_stem.parent) as tmp:
+        run = subprocess.run([MSCORE, "-f", "-r", str(dpi), "-o", str(Path(tmp) / png_stem.name) + ".png", str(mscz)], capture_output=True)
+        new = sorted(Path(tmp).glob(png_stem.name + "-*.png"))
+        if run.returncode or not new or not all(f.read_bytes().endswith(b"IEND\xae\x42\x60\x82") for f in new):
+            raise PageImageError(f"MuseScore did not finish the page image(s) of {Path(mscz).name} (exit {run.returncode}); "
+                                 f"any {png_stem.name}-*.png there are from before")
+        for old in png_stem.parent.glob(png_stem.name + "-*.png"):
+            old.unlink()
+        for f in new:
+            os.replace(f, png_stem.parent / f.name)
+    return sorted(png_stem.parent.glob(png_stem.name + "-*.png"))
 
 
 def measure_crops(pdf, layout, out_png, measures, dpi=170, pad=(40, 30)):

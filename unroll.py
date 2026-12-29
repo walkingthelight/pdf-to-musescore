@@ -11,6 +11,7 @@ IN may be a MusicXML file (repeats as <repeat>/<ending>, jumps as <sound segno|c
 Reads key/time per measure and re-emits them wherever the new order changes them; clef changes are copied as they are.
 """
 import copy
+import os
 import re
 import subprocess
 import sys
@@ -19,6 +20,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import paths
+from scorekit import keep, render
 
 MSCORE = paths.musescore()
 JUMP_WORDS = re.compile(r"^\s*(to\s+coda|d\.?\s?s\.?(\s+al\s+(coda|fine))?|d\.?\s?c\.?(\s+al\s+(coda|fine))?|fine|coda|segno)\s*$", re.I)
@@ -247,11 +249,21 @@ def main(argv):
             return 0
         out_xml = Path(tmp) / "unrolled.musicxml"
         tree.write(out_xml, xml_declaration=True, encoding="utf-8")
-        cmd = [MSCORE, "-f"] + (["-S", style] if style else []) + ["-o", args[1], str(out_xml)]
-        subprocess.run(cmd, capture_output=True, timeout=300)
-        if not Path(args[1]).exists():
-            sys.exit("MuseScore did not write the unrolled score")
-        print(f"wrote {args[1]}")
+        out = Path(args[1])
+        if not out.parent.is_dir():
+            sys.exit(f"there is no folder {out.parent}")
+        with tempfile.TemporaryDirectory(prefix="tmp", dir=out.parent) as beside:      # made beside OUT, checked, then swapped in
+            new = Path(beside) / out.name
+            cmd = [MSCORE, "-f"] + (["-S", style] if style else []) + ["-o", str(new), str(out_xml)]
+            subprocess.run(cmd, capture_output=True, timeout=300)
+            try:
+                render.check_output(new)
+            except render.MuseScoreError as e:
+                sys.exit(f"MuseScore did not write the unrolled score ({e}); {out} was not changed")
+            if out.exists():
+                print(f"{out.name} already existed: kept it as {keep.set_aside(out).name}")
+            os.replace(new, out)
+        print(f"wrote {out}")
     return 0
 
 

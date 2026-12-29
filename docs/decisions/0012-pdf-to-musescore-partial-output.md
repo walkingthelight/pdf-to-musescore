@@ -21,3 +21,9 @@ Until now a score that was too hard (triage "skip", Audiveris exporting nothing)
 
 ## Amendment 2026-11-20: minimum 40% kept
 A partial score is only written when at least 40% of its measures were read (`partial.MIN_KEPT`). Below that nothing is written: `changelog.md` says how little was readable and what to try (cleaner PDF, `--kinds structure,pitch`, overrides, hand transcription) and the work folder is kept. This also ends the all-skipped skeleton as an output: a skeleton has 0% kept, so it is now a report only.
+
+## Amendment 2026-12-29: separate names
+A partial score replaced a finished one, and its generated report replaced a hand-written change log. Partial output is now `<title>.partial.mscz`,
+`changelog.partial.md`, `out.partial.musicxml` and `spec_final.partial.txt`; this supersedes the `changelog.md` wording above. `deliver` takes the
+finished score when it matches the latest build and has a `changelog.md`, else the partial pair. `written.json` records what the tool wrote, so a
+file edited since is copied to `NAME.kept-N.ext` before it is overwritten.

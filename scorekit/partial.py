@@ -83,6 +83,11 @@ def label(first, last, reason):
     return f"SKIPPED {span}: {reason}"
 
 
+def is_partial(musicxml_text):
+    """True when the MusicXML carries a skipped-measures note, so it is not the whole score."""
+    return re.search(r">SKIPPED (?:m\.|mm\. )\d", musicxml_text) is not None
+
+
 def apply(project, sp, staves):
     """Blank every skipped measure in the spec (all staves, whole-measure rest) and return the project's marks without
     those measures' marks plus one red annotation per skipped run (on the top staff, first measure of the run)."""

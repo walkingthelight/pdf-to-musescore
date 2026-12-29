@@ -17,7 +17,7 @@ Subcommands (NAME = work folder under paths.PDF_TO_MUSESCORE):
   build NAME      spec_auto.txt + overrides.txt -> spec_final.txt, out.musicxml; runs the structure checks
   check NAME      structure; pitches (vector: music-font glyphs; scans: heads Audiveris detected); rhythm (note onsets vs note-head
                   columns); tuplets (printed 3s vs triplet groups); writes review.html
-  render NAME     out.musicxml -> <title>.mscz and page PNGs
+  render NAME     out.musicxml -> <title>.mscz and page PNGs. A score or style file you edited by hand is copied to NAME.kept-N.ext first
   crops NAME M..  PDF crops for Audiveris measure numbers M (for reading a measure by eye)
   strips NAME [--per-image 3] [--ruler]   one strip per system from in.pdf, labelled with page / system / how many bars Audiveris found there,
                   stacked into NAME/strips/strips_NN.png (single-melody lead sheets; for reading a whole page by eye)
@@ -31,14 +31,17 @@ Subcommands (NAME = work folder under paths.PDF_TO_MUSESCORE):
   quartet NAME sax|brass|chamber   TTBB instrument preset (cheat sheet): Smooth Sax Choir (default), Velvet Brass Choir, Chamber String & Reed
                   Choir. init / batch take --quartet; 4 vocal staves get one instrument each, 2 staves get tenors / low voices.
   partial NAME [--reason ..] [--kinds pitch,rhythm,..] [--skip 1-21=WHY]   write what could be read and blank the rest (ADR 0012): flagged measures
-                  are skipped whole (measure rests plus a red note in the score saying where and why), the .mscz and changelog.md are written.
+                  are skipped whole (measure rests plus a red note in the score saying where and why).
+                  It writes <title>.partial.mscz and changelog.partial.md and never touches the finished <title>.mscz or changelog.md.
                   Runs by itself when a score is parked, is over budget, or Audiveris exports nothing. At least 40% of the measures must be kept
-                  (partial.MIN_KEPT) or no score is written, only a changelog.md saying why.
+                  (partial.MIN_KEPT) or no score is written, only a changelog.partial.md saying why.
   park NAME [--reason ..] / resume NAME [--minutes 30 --rounds 3]   set a score aside (work kept) / give it more budget
   batch PDF..  [--piano N]   init + build + check for each file with no eye-reading; prints what each one needs
   Budget (ADR 0008): 20 min since init, 6 build rounds, or overrides on over 25% of measures parks the score: build / render /
   deliver then refuse (--force overrides) and PARKED.md lists the open measures.
-  deliver NAME --as "File name"   copy the .mscz and NAME/changelog.md into My Scores (never overwrites)
+  deliver NAME --as "File name"   copy the .mscz and NAME/changelog.md (or the partial pair, when there is no current finished score)
+                  into My Scores (never overwrites; --partial picks the partial pair). Refuses a .mscz that was not
+                  rendered from the latest build (written.json records which build each render came from): render again first
 Edit project.json (meter/key/clef maps, repeats, marks, skip_stacks) and overrides.txt (spec lines that replace a voice;
 `DELETE` removes one); rerun build. Lyrics, chord symbols and articulations are not handled here.
 
@@ -54,7 +57,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import paths
-from scorekit import align, budget, builder, checks, fonts, grid, lyrics, omr, partial, prep, quartets, render, review, spec, structure, text, triage
+from scorekit import align, budget, builder, checks, fonts, grid, keep, lyrics, omr, partial, prep, quartets, render, review, spec, structure, text, triage
 
 
 def work(name):
@@ -141,7 +144,10 @@ def cmd_park(a):
     w = work(a.name)
     budget.park(w, budget.ensure(w), a.reason or "parked by hand")
     print(f"{a.name} parked; see {w / 'PARKED.md'}")
-    print(_try_partial(a.name, a.reason or "parked by hand").strip())
+    out = _try_partial(a.name, a.reason or "parked by hand").strip()
+    if out.startswith(FAILURES):
+        sys.exit(out)
+    print(out)
 
 
 def cmd_resume(a):
@@ -155,7 +161,7 @@ def cmd_resume(a):
 
 def cmd_batch(a):
     """init + build + check for each PDF; nothing is read by eye here. Summarises what each file needs."""
-    summary = []
+    summary, failed = [], []
     for pdf in a.pdfs:
         name = Path(pdf).stem.replace(" ", "_")
         ns = argparse.Namespace(name=name, pdf=pdf, pages=None, piano=a.piano, font=None, quartet=getattr(a, "quartet", None),
@@ -176,6 +182,7 @@ def cmd_batch(a):
         if tri["verdict"] == "skip":
             budget.park(w, budget.load(w), "; ".join(tri["reasons"]), state="skipped")
             out = _try_partial(name, "; ".join(tri["reasons"]))
+            failed += [name] if out.startswith(FAILURES) else []
             summary.append((name, "no score" if out.startswith("No partial") else "partial", "; ".join(tri["reasons"])[:80]))
             continue
         try:
@@ -185,10 +192,13 @@ def cmd_batch(a):
             summary.append((name, tri["verdict"], f"{len(flags)} measure(s) to read"))
         except Exception as e:      # a spec that cannot be built: skip the bad measures instead of stopping the batch
             out = _try_partial(name, f"build failed ({e})")
+            failed += [name] if out.startswith(FAILURES) else []
             summary.append((name, "no score" if out.startswith("No partial") else "partial", f"build failed: {str(e)[:60]}"))
     print("\nBATCH SUMMARY")
     for n, v, note in summary:
         print(f"  {n:28} {v:8} {note}")
+    if failed:
+        sys.exit(f"MuseScore or partial output failed for: {', '.join(failed)}")
 
 
 def run_structure(name, apply_all=False):
@@ -635,7 +645,8 @@ def run_lyrics(name):
     return flagged
 
 
-def do_build(name):
+def do_build(name, tag=""):
+    """tag=".partial" writes spec_final.partial.txt and out.partial.musicxml, leaving the full build alone."""
     w = work(name)
     project = load_project(name)
     sp = spec.read_lines((w / "spec_auto.txt").read_text(encoding="utf-8"))
@@ -651,9 +662,9 @@ def do_build(name):
     project["nmeas"] = project["nmeas"] - len(project["skip_stacks"])
     if project.get("skipped"):
         project = dict(project, marks=partial.apply(project, sp, staves))
-    (w / "spec_final.txt").write_text(spec.write_lines(sp, staves, project["nmeas"]), encoding="utf-8")
+    (w / f"spec_final{tag}.txt").write_text(spec.write_lines(sp, staves, project["nmeas"]), encoding="utf-8")
     tree = builder.build(project, sp)
-    tree.write(w / "out.musicxml", encoding="UTF-8", xml_declaration=True)
+    tree.write(w / f"out{tag}.musicxml", encoding="UTF-8", xml_declaration=True)
     print(f"built {project['nmeas']} measures; {len(touched)} override lines applied; {n} unmatched slur marks dropped"
           + (f"; {len(project['skipped'])} measure(s) skipped whole" if project.get("skipped") else ""))
     return project
@@ -675,7 +686,7 @@ def _flag_from_messages(messages, flags, label):
             flags.setdefault(int(m.group(1)), []).append(f"{label}: {msg}")
 
 
-def do_check(name, glyphs=True):
+def do_check(name, glyphs=True, tag=""):
     """Structure, pitch (glyphs on vector PDFs, detected heads on scans), rhythm columns and tuplet numerals.
     Writes review.html with a PDF crop and the spec text for every flagged measure; returns the flag dict."""
     w = work(name)
@@ -686,7 +697,7 @@ def do_check(name, glyphs=True):
     stack_of = lambda n: idx[n - 1]
     first_of = align.first_score_measure(project["stack_map"]) if project.get("stack_map") else None
     flags = {}
-    problems = checks.structure(w / "out.musicxml")
+    problems = checks.structure(w / f"out{tag}.musicxml")
     print(f"structure: {len(problems)} problem(s)")
     for p in problems[:40]:
         print("  ", p)
@@ -694,7 +705,7 @@ def do_check(name, glyphs=True):
     if not glyphs:
         return flags
     lay = _score_layout(w, project)
-    sp = spec.read_lines((w / "spec_final.txt").read_text(encoding="utf-8"))
+    sp = spec.read_lines((w / f"spec_final{tag}.txt").read_text(encoding="utf-8"))
     staves = [s["key"] for s in project["staves"]]
     roles = {k: ("rh" if k == "RH" else "lh" if k == "LH" else "voc") for k in staves}
     npiano = project["piano_staves"]
@@ -709,7 +720,7 @@ def do_check(name, glyphs=True):
     xml_roles = {(p["id"], None): "voc" for p in project["parts"]}
     if npiano:
         xml_roles[("PNO", "1")], xml_roles[("PNO", "2")] = "rh", "lh"
-    xml = checks.xml_pitches(w / "out.musicxml", xml_roles)
+    xml = checks.xml_pitches(w / f"out{tag}.musicxml", xml_roles)
     positions, numerals = {}, None
     if project.get("font"):
         prof = fonts.profile(project["font"])
@@ -777,11 +788,42 @@ def write_review_pack(name, project, lay, sp, staves, stack_of, flags, limit=80)
     print(f"review pack: {len(flags)} measure(s) flagged -> {out}")
 
 
+def score_names(w, title):
+    """(score, change log) for the finished score and for a partial one. A partial never takes the finished names."""
+    return (w / f"{title}.mscz", w / "changelog.md"), (w / f"{title}.partial.mscz", w / "changelog.partial.md")
+
+
+def write_score(w, title, source, partial_score):
+    """MusicXML `source` -> .mscz and page images. A hand-edited score or style in the way is copied aside first."""
+    full, part = score_names(w, title)
+    out = (part if partial_score else full)[0]
+    for f in (out, out.with_suffix(".mss")):
+        keep.preserve(w, f)
+    render.to_mscz(source, out)
+    keep.note(w, out, source)
+    keep.note(w, out.with_suffix(".mss"))
+    return out, render.render_pages(out, w / ("render.partial" if partial_score else "render"))
+
+
+def write_log(w, text):
+    """The generated change log of a partial score. changelog.md is yours: the tool never writes it."""
+    log = w / "changelog.partial.md"
+    keep.preserve(w, log)
+    log.write_text(text, encoding="utf-8")
+    keep.note(w, log)
+    return log
+
+
 def cmd_render(a):
     w = work(a.name)
     project = load_project(a.name)
-    out = render.to_mscz(w / "out.musicxml", w / (project["title"] + ".mscz"))
-    pages = render.render_pages(out, w / "render")
+    source = w / "out.musicxml"
+    if not source.exists():
+        sys.exit(f"{a.name} has no out.musicxml: run `build {a.name}` first (nothing was changed)")
+    try:
+        out, pages = write_score(w, project["title"], source, partial.is_partial(source.read_text(encoding="utf-8")))
+    except render.MuseScoreError as e:
+        sys.exit(str(e))
     print(out, f"+ {len(pages)} page image(s) in {w}")
 
 def bar_length_ok(project, m, total, U):
@@ -843,8 +885,8 @@ def produce_partial(name, reason, kinds=partial.KINDS, explicit=None):
         project["skipped"] = {str(n): r for n, r in pre.items()}
         (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
         try:
-            do_build(name)
-            flags = do_check(name)
+            do_build(name, tag=".partial")
+            flags = do_check(name, tag=".partial")
             skipped = dict(pre)
             skipped.update(partial.choose(flags, kinds))
             unverified = [n for n, m in flags.items() if n not in skipped and any(partial.kind_of(x) in partial.TEXT_KINDS for x in m)]
@@ -856,24 +898,31 @@ def produce_partial(name, reason, kinds=partial.KINDS, explicit=None):
         project.pop("skipped", None)
         (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
         ctx = f"Why partial: {reason}." + "".join(" Note: " + n + "." for n in project.get("skeleton_notes", []))
-        (w / "changelog.md").write_text(partial.report_too_small(project["title"], nmeas, skipped, ctx), encoding="utf-8")
+        keep.retire(w, score_names(w, project["title"])[1][0], "a later partial run wrote no score")
+        log = write_log(w, partial.report_too_small(project["title"], nmeas, skipped, ctx))
         return (f"No partial score written: only {nmeas - len(skipped)} of {nmeas} measures could be read, below the {partial.MIN_KEPT:.0%} minimum "
-                f"(report in {w / 'changelog.md'}). ")
+                f"(report in {log}). ")
     project["skipped"] = {str(n): r for n, r in sorted(skipped.items())}
     (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
-    do_build(name)
-    out = render.to_mscz(w / "out.musicxml", w / (project["title"] + ".mscz"))
-    render.render_pages(out, w / "render")
+    do_build(name, tag=".partial")
     ctx = f"Why partial: {reason}." + "".join(" Note: " + n + "." for n in project.get("skeleton_notes", []))
-    (w / "changelog.md").write_text(partial.report(project["title"], nmeas, skipped, ctx, unverified), encoding="utf-8")
-    return f"Partial score written: {out} ({nmeas - len(skipped)}/{nmeas} measures kept, {len(skipped)} skipped whole; report in {w / 'changelog.md'}). "
+    log = write_log(w, partial.report(project["title"], nmeas, skipped, ctx, unverified))
+    out, _ = write_score(w, project["title"], w / "out.partial.musicxml", True)
+    return f"Partial score written: {out} ({nmeas - len(skipped)}/{nmeas} measures kept, {len(skipped)} skipped whole; report in {log}). "
+
+
+NO_PARTIAL = "No partial score could be written"
+NO_PAGES = "Partial score written, but not its page images"
+FAILURES = (NO_PARTIAL, NO_PAGES)
 
 
 def _try_partial(name, reason):
     try:
         return produce_partial(name, reason)
+    except render.PageImageError as e:
+        return f"{NO_PAGES} ({e}). "
     except Exception as e:
-        return f"No partial score could be written ({e}). "
+        return f"{NO_PARTIAL} ({e}). "
 
 
 def _skeleton_exit(a, w, prof, why):
@@ -918,7 +967,10 @@ def cmd_partial(a):
         rng, _, why = item.partition("=")
         for n in partial.parse_ranges(rng):
             explicit[n] = why or "skipped by hand"
-    print(produce_partial(a.name, a.reason or "requested", tuple(a.kinds.split(",")), explicit).strip())
+    try:
+        print(produce_partial(a.name, a.reason or "requested", tuple(a.kinds.split(",")), explicit).strip())
+    except render.MuseScoreError as e:
+        sys.exit(str(e))
 
 
 def cmd_crops(a):
@@ -932,15 +984,32 @@ def cmd_crops(a):
 def cmd_deliver(a):
     w = work(a.name)
     project = load_project(a.name)
-    log = w / "changelog.md"
-    if not log.exists():
-        sys.exit("write " + str(log) + " first (what was fixed, left out and uncertain)")
-    src = w / (project["title"] + ".mscz")
-    dst = paths.MY_SCORES / (a.as_name + ".mscz")
-    if dst.exists():
-        sys.exit(f"{dst.name} already exists in My Scores; choose another --as name (nothing copied)")
+    full, part = score_names(w, project["title"])
+    if not a.partial and full[0].exists() and not full[1].exists() and not keep.stale(w, full[0]):
+        sys.exit(f"write {full[1]} first (what was fixed, left out and uncertain); {full[0].name} is current. "
+                 "To deliver the partial score instead, add --partial. Nothing was copied.")
+    if a.partial:
+        full = part
+    ready = [(s, l) for s, l in (full, part) if s.exists() and l.exists() and not keep.stale(w, s)]   # the finished score goes first
+    if not ready:
+        for s, l in (full, part):
+            if s.exists() and keep.stale(w, s):
+                sys.exit(f"{s.name} may not match the score as it is now: {keep.stale(w, s)}. Run `render {a.name}` again (add --force if "
+                         f"{a.name} is parked or done), then deliver. Nothing was copied.")
+        if full[0].exists():
+            sys.exit(f"write {full[1]} first (what was fixed, left out and uncertain)")
+        sys.exit(f"{full[0].name} has not been rendered: run `render {a.name}` first (nothing copied)")
+    src, log = ready[0]
+    if src == part[0]:
+        print(f"note: delivering the partial score {src.name}" + (f"; {full[0].name} is not finished and current" if full[0].exists() else ""))
+    dst, dst_log = paths.MY_SCORES / (a.as_name + ".mscz"), paths.MY_SCORES / (a.as_name + " change log.md")
+    taken = [d.name for d in (dst, dst_log) if d.exists()]
+    if taken:
+        sys.exit(f"{' and '.join(taken)} already exists in My Scores; choose another --as name (nothing copied)")
+    if keep.hand_edited(w, src):
+        print(f"note: {src.name} was changed since render (edited by hand?); delivering it as it is")
     shutil.copy(src, dst)
-    shutil.copy(log, paths.MY_SCORES / (a.as_name + " change log.md"))
+    shutil.copy(log, dst_log)
     print("delivered", dst)
 
 
@@ -1012,6 +1081,7 @@ def main(argv=None):
     p = sub.add_parser("deliver")
     p.add_argument("name")
     p.add_argument("--as", dest="as_name", required=True)
+    p.add_argument("--partial", action="store_true", help="deliver the partial score even when a current finished one has no change log")
     p.add_argument("--force", action="store_true")
     a = ap.parse_args(argv)
     if a.cmd == "init":
@@ -1057,7 +1127,8 @@ def main(argv=None):
         w = work(a.name)
         st = budget.ensure(w)
         proj = load_project(a.name)
-        if not pencils_down_deliverable(st.get("state"), (w / (proj["title"] + ".mscz")).exists(), (w / "changelog.md").exists()):
+        written = any(s.exists() and l.exists() for s, l in score_names(w, proj["title"]))
+        if not pencils_down_deliverable(st.get("state"), written, written):
             gate(a.name, a.force)
         cmd_deliver(a)
         w = work(a.name)

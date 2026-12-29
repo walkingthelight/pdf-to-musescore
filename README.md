@@ -48,7 +48,8 @@ I don't include sample PDFs. Sheet music is under copyright, so the tests use sy
    its crop of the page.
 4. **Budget.** A score gets 20 minutes and six build rounds. Do the music first and skip unreadable measures, then repair them, then
    lyrics and chords. At the limit the score is written from what has been read.
-5. **Output.** A `.mscz`, plus a changelog of what was skipped or corrected.
+5. **Output.** A `.mscz`, plus a `changelog.md` you write about what was corrected. A partial score has its own names
+   (`<title>.partial.mscz`, `changelog.partial.md`), and a hand-edited file is copied aside before it is replaced.
 
 Scores are always delivered unrolled, and clef, key and meter changes are read from Audiveris's sheet data.
 
