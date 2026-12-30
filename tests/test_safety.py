@@ -179,7 +179,7 @@ class PartialOutput(WorkFolder):
         later = (self.w / "out.partial.musicxml").stat().st_mtime + 5
         self.run_cmd("build", "tune")
         os.utime(self.w / "out.musicxml", (later, later))
-        with self.assertRaisesRegex(SystemExit, "render"):
+        with self.assertRaisesRegex(SystemExit, "full build has been run since"):
             self.run_cmd("deliver", "tune", "--as", "Tune")
 
     def test_rendering_a_blanked_build_does_not_take_the_finished_name(self):
@@ -233,6 +233,38 @@ class PartialOutput(WorkFolder):
             self.run_cmd("partial", "tune")
             self.run_cmd("partial", "tune", "--skip", "1-4=invented")
         with self.assertRaisesRegex(SystemExit, "wrote no score"):
+            self.run_cmd("deliver", "tune", "--as", "Tune")
+
+    def test_refusals_about_the_partial_say_to_run_partial(self):
+        self.run_cmd("build", "tune")
+        self.run_cmd("render", "tune")
+        with self.assertRaisesRegex(SystemExit, "run `partial tune` first"):
+            self.run_cmd("deliver", "tune", "--as", "Tune", "--partial")
+        with self.assertRaises(SystemExit) as stop:
+            self.run_cmd("deliver", "tune", "--as", "Tune")
+        self.assertNotIn("--partial", str(stop.exception))
+        with mock.patch.object(p2m, "do_check", lambda name, glyphs=True, tag="": {}):
+            self.run_cmd("partial", "tune")
+            self.run_cmd("partial", "tune", "--skip", "1-4=invented")
+        with self.assertRaisesRegex(SystemExit, "Run `partial tune` again"):
+            self.run_cmd("deliver", "tune", "--as", "Tune", "--partial")
+
+    def test_an_old_partial_is_not_delivered_after_a_run_that_crashed(self):
+        self.run_cmd("build", "tune")
+        real = p2m.do_build
+        calls = []
+
+        def second_build_fails(name, tag=""):
+            calls.append(1)
+            if len(calls) == 2:
+                raise ValueError("invented failure")
+            return real(name, tag)
+
+        with mock.patch.object(p2m, "do_check", lambda name, glyphs=True, tag="": {}):
+            self.run_cmd("partial", "tune")
+            with mock.patch.object(p2m, "do_build", second_build_fails), self.assertRaises(ValueError):
+                self.run_cmd("partial", "tune", "--skip", "2=invented")
+        with self.assertRaisesRegex(SystemExit, "did not finish"):
             self.run_cmd("deliver", "tune", "--as", "Tune")
 
     def test_a_too_small_report_leaves_the_change_log(self):

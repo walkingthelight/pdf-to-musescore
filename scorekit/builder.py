@@ -194,6 +194,33 @@ CHORD_KINDS = {"": "major", "m": "minor", "7": "dominant", "maj7": "major-sevent
                "sus2": "suspended-second", "m7b5": "half-diminished"}
 
 
+def _readable_chord(text):
+    return bool(re.match(r"[A-G]", str(text)))
+
+
+def _bar_number(n):
+    return isinstance(n, (int, float)) and float(n).is_integer()
+
+
+def left_out_chords(project):
+    """The chord marks build() will not put in the score, each with the reason. `project` as in project.json."""
+    staves = {s["key"] for s in project["staves"]}
+    nmeas = project["nmeas"] - len(project.get("skip_stacks", []))
+    blanked = {int(n) for n in project.get("skipped") or {}}
+    out = []
+    for mk in project.get("marks", []):
+        if mk.get("kind") != "chord":
+            continue
+        why = (f"cannot read {mk.get('text')!r} as a chord" if not _readable_chord(mk.get("text")) else
+               "its bar number is not a whole number" if not _bar_number(mk.get("m")) else
+               f"there is no staff {mk.get('staff')!r}" if mk.get("staff") not in staves else
+               f"the score has bars 1 to {nmeas}" if not 1 <= mk["m"] <= nmeas else
+               "that bar is blanked in this partial score" if mk["m"] in blanked else None)
+        if why:
+            out.append(f"m{mk.get('m')} {mk.get('text')} ({why})")
+    return out
+
+
 def _harmony(m, offset, text):
     q = re.match(r"([A-G])([b#]?)(.*?)(?:/([A-G])([b#]?))?$", text)
     step, acc, suffix, bass, bacc = q.groups()
@@ -217,6 +244,8 @@ def _harmony(m, offset, text):
 def _mark(m, mk, stn):
     kind = mk["kind"]
     if kind == "chord":
+        if not _readable_chord(mk["text"]):
+            return                                  # named by left_out_chords
         _harmony(m, mk.get("offset", 0), mk["text"])
         return
     d = _sub(m, "direction", placement=mk.get("placement", "below" if kind in ("dynamics", "wedge") else "above"))
@@ -282,7 +311,9 @@ def build(project, spec):
         _sub(mi, "midi-program", p.get("program", 1))
     marks = {}
     for mk in project.get("marks", []):
-        marks.setdefault((mk["m"], mk["staff"]), []).append(mk)
+        # a chord with no bar or staff is named by left_out_chords; any other such mark stops the build, as nothing names it
+        where = (mk.get("m"), mk.get("staff")) if mk.get("kind") == "chord" else (mk["m"], mk["staff"])
+        marks.setdefault(where, []).append(mk)
     state = _Voices(U)
     for p in project["parts"]:
         staves = [s for s in project["staves"] if s["part"] == p["id"]]
