@@ -224,6 +224,9 @@ def run_structure(name, apply_all=False):
     return prop
 
 
+CHECK_CHORDS = "Chords may be missing or in the wrong bar: check every bar against the page."
+
+
 def _text_chords(name, w, project, lay, on, replace, confirm, ran, nscored):
     """The chord part of the text stage: write the page's chords, or leave hand-edited ones alone and list the differences."""
     if confirm:
@@ -232,11 +235,11 @@ def _text_chords(name, w, project, lay, on, replace, confirm, ran, nscored):
         found, bad = text.chords_from_sheet(w / "audiveris" / "omr", lay, project["U"])      # read even when off, to compare
         page = text.chord_marks(found, dict(project, marks=[]))
     except Exception as e:
-        if replace or on:
+        if replace or (on and not confirm):        # `confirm` needs no page: it only records the bar numbers as checked
             raise
         print(f"the page's chords could not be read ({e})")
         # switching off needs no page only for chords the tool wrote itself; anything else stays, and nothing is recorded
-        if "chords_written" in project and text.update_chords(project, [], False, ran=ran):
+        if not on and "chords_written" in project and text.update_chords(project, [], False, ran=ran):
             return ["## Chords: off"]
         doubt = text.chord_doubt(project, name)
         return ["## Chords: the page could not be read, so the chords in project.json are left as they are"] + ([f"WARNING: {doubt}"] if doubt else [])
@@ -262,7 +265,7 @@ def _text_chords(name, w, project, lay, on, replace, confirm, ran, nscored):
     if why := text.chord_doubt(project, name):
         lines.append(f"WARNING: {why}")
     gaps = text.chord_gaps(project["marks"], nscored)
-    return lines + ["runs of 3 or more measures with no chord (Audiveris probably dropped some): " + (", ".join(f"m{a}-m{b}" for a, b in gaps) or "none")]
+    return lines + [CHECK_CHORDS, "runs of 3 or more measures with no chord (Audiveris probably dropped some): " + (", ".join(f"m{a}-m{b}" for a, b in gaps) or "none")]
 
 
 def run_text(name, lyrics=None, chords=None):

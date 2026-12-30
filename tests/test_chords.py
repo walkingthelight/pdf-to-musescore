@@ -197,6 +197,32 @@ class UnreadablePage(Chords):
         self.deliver()
 
 
+    def test_confirm_with_chords_on_and_an_unreadable_page_keeps_every_chord(self):
+        for edited in (True, False):
+            self.set(marks=[], skip_stacks=[], chords_written=[], chords_skips=[])
+            self.text()
+            if edited:
+                self.edit((1, "Am"))
+            before = self.marks()
+            self.set(skip_stacks=[4])
+            with mock.patch.object(p2m.text, "chords_from_sheet", mock.Mock(side_effect=FileNotFoundError("invented"))):
+                self.assertNotIn("may be off", self.text("confirm"))
+            self.assertEqual(self.marks(), before)
+            self.assertEqual(self.project()["chords_skips"], [4])
+
+
+class CheckWarning(Chords):
+    def test_text_says_to_check_the_chords_on_screen_and_in_the_report(self):
+        for edit in (False, True):
+            if edit:
+                self.edit((1, "Am"))
+            self.assertIn(p2m.CHECK_CHORDS, self.text())
+            self.assertIn(p2m.CHECK_CHORDS, (self.w / "text_report.md").read_text(encoding="utf-8"))
+
+    def test_not_when_chords_are_off(self):
+        self.assertNotIn(p2m.CHECK_CHORDS, self.text("off"))
+
+
 class SkipsAfterEdits(Chords):
     def test_text_and_build_warn_and_deliver_waits_for_confirm_or_replace(self):
         self.text()
