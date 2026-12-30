@@ -233,7 +233,10 @@ def _text_chords(name, w, project, lay, on, replace, confirm, ran, nscored):
         if replace or on:
             raise
         print(f"the page's chords could not be read ({e})")
-        found, bad, page = [], [], []
+        # switching off needs no page only for chords the tool wrote itself; anything else stays, and nothing is recorded
+        if "chords_written" in project and text.update_chords(project, [], False, ran=ran):
+            return ["## Chords: off"]
+        return ["## Chords: the page could not be read, so the chords in project.json are left as they are"]
     beside = w / "chords_from_page.json"
     if replace:
         print(f"project.json copied to {keep.set_aside(w / 'project.json').name} before replacing the chords")
@@ -1045,14 +1048,14 @@ def cmd_deliver(a):
             again = f"`partial {a.name}`" if score == part[0] else f"`build {a.name}` and `render {a.name}`"
             other = " To deliver the partial score instead, add --partial." if score == full[0] and part[0].exists() else ""
             edited = f" Edits made in {score.name} itself are not carried into the new one (a copy is kept)." if keep.hand_edited(w, score) else ""
-            sys.exit(f"{why}, so {score.name} may lack corrections. Run {again} (add --force if {a.name} is parked or done), "
+            force = "" if score == part[0] else f" (add --force if {a.name} is parked or done)"     # `partial` needs no --force
+            sys.exit(f"{why}, so {score.name} may lack corrections. Run {again}{force}, "
                      f"then deliver.{edited}{other} Nothing was copied.")
 
     def refuse_stale(score):
         if why := keep.stale(w, score):
-            again = f"`partial {a.name}` again" if score == part[0] else f"`render {a.name}` again"
-            sys.exit(f"{score.name} may not match the score as it is now: {why}. Run {again} (add --force if "
-                     f"{a.name} is parked or done), then deliver. Nothing was copied.")
+            again = f"`partial {a.name}` again" if score == part[0] else f"`render {a.name}` again (add --force if {a.name} is parked or done)"
+            sys.exit(f"{score.name} may not match the score as it is now: {why}. Run {again}, then deliver. Nothing was copied.")
 
     if why := text.chord_doubt(project, a.name):
         sys.exit(f"{why} Nothing was copied.")

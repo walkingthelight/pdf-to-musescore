@@ -142,7 +142,7 @@ def chord_doubt(project, name):
 
 def chord_gaps(marks, nmeas, run=3):
     """Measure runs of `run` or more with no chord symbol, when the score has chords at all: where Audiveris probably dropped some."""
-    have = sorted({m["m"] for m in marks if m.get("kind") == "chord"})
+    have = sorted({m["m"] for m in marks if m.get("kind") == "chord" and isinstance(m.get("m"), (int, float))})
     if len(have) < 3:
         return []
     gaps, start = [], None

@@ -166,6 +166,26 @@ class OldFolders(Chords):
         self.assertNotIn("not switched off", out)
 
 
+class UnreadablePage(Chords):
+    def lose_the_page(self):
+        patch = mock.patch.object(p2m.text, "chords_from_sheet", mock.Mock(side_effect=FileNotFoundError("invented")))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_switching_off_still_works_for_chords_nobody_edited(self):
+        self.text()
+        self.lose_the_page()
+        self.text("off")
+        self.assertEqual(self.marks(), [])
+
+    def test_it_records_nothing_and_leaves_hand_work(self):
+        self.old_folder()
+        self.lose_the_page()
+        self.assertIn("could not be read", self.text("off"))
+        self.assertNotIn("chords_written", self.project())
+        self.assertFalse((self.w / "chords_from_page.json").exists())
+
+
 class SkipsAfterEdits(Chords):
     def test_text_and_build_warn_and_deliver_waits_for_confirm_or_replace(self):
         self.text()
@@ -209,6 +229,14 @@ class NothingLeftOutUnsaid(Chords):
     def test_odd_hand_typed_values_do_not_crash_build(self):
         self.set(marks=[dict(mark(1, "C"), offset=None), mark(1, "F"), mark("2", "G")])
         self.assertIn("not a number", self.run_cmd("build", "tune"))
+
+    def test_odd_bar_numbers(self):
+        no_bar = {"staff": "V", "kind": "chord", "text": "D"}
+        self.set(marks=[mark(1, "C"), mark(2.0, "F"), mark("3", "G"), no_bar])
+        out = self.run_cmd("build", "tune")
+        self.assertIn("2 chord(s) are NOT in the score", out)         # "3" and the one with no bar; 2.0 is bar 2
+        self.set(marks=[mark(1, "C"), mark("3", "G")], skip_stacks=[4])
+        self.text("confirm")
 
     def test_deliver_names_what_that_build_left_out(self):
         self.set(marks=[mark(2, "Am")], skipped={"2": "invented"})

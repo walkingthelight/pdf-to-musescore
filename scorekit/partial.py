@@ -95,7 +95,7 @@ def apply(project, sp, staves):
     for n in skipped:
         for st in staves:
             sp[(n, st)] = {1: "R"}
-    marks = [mk for mk in project.get("marks", []) if mk["m"] not in skipped]
+    marks = [mk for mk in project.get("marks", []) if mk.get("m") not in skipped]
     for first, last, reason in runs(skipped):
         marks.append({"m": first, "staff": staves[0], "kind": "words", "text": label(first, last, reason),
                       "color": RED, "bold": True, "placement": "above"})
