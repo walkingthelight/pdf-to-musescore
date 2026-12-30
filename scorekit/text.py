@@ -258,7 +258,7 @@ def compare_text(pdf_text_by_stack, marks, sp, staves, stack_of, nmeas, check_ly
     for n in range(1, nmeas + 1):
         d = pdf_text_by_stack.get(stack_of(n), {"chords": [], "lyrics": ""})
         if check_chords:
-            have = sorted(m["text"] for m in marks if m.get("kind") == "chord" and m["m"] == n)
+            have = sorted(str(m.get("text")) for m in marks if m.get("kind") == "chord" and m.get("m") == n)
             if sorted(d["chords"]) != have:
                 flags.setdefault(n, []).append(f"chords: PDF has {sorted(d['chords'])}, score has {have}")
     if check_lyrics:

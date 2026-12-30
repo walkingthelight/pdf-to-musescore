@@ -186,6 +186,17 @@ class UnreadablePage(Chords):
         self.assertFalse((self.w / "chords_from_page.json").exists())
 
 
+    def test_confirm_counts_even_when_the_page_cannot_be_read(self):
+        self.text()
+        self.edit((1, "Am"))
+        self.text("off")
+        self.set(skip_stacks=[4])
+        self.lose_the_page()
+        self.assertIn("may be off", self.text())
+        self.assertNotIn("may be off", self.text("confirm"))
+        self.deliver()
+
+
 class SkipsAfterEdits(Chords):
     def test_text_and_build_warn_and_deliver_waits_for_confirm_or_replace(self):
         self.text()
@@ -228,7 +239,7 @@ class NothingLeftOutUnsaid(Chords):
 
     def test_odd_hand_typed_values_do_not_crash_build(self):
         self.set(marks=[dict(mark(1, "C"), offset=None), mark(1, "F"), mark("2", "G")])
-        self.assertIn("not a number", self.run_cmd("build", "tune"))
+        self.assertIn("not a whole number", self.run_cmd("build", "tune"))
 
     def test_odd_bar_numbers(self):
         no_bar = {"staff": "V", "kind": "chord", "text": "D"}
@@ -237,6 +248,18 @@ class NothingLeftOutUnsaid(Chords):
         self.assertIn("2 chord(s) are NOT in the score", out)         # "3" and the one with no bar; 2.0 is bar 2
         self.set(marks=[mark(1, "C"), mark("3", "G")], skip_stacks=[4])
         self.text("confirm")
+
+    def test_a_fraction_of_a_bar_is_named(self):
+        self.set(marks=[mark(2.5, "F")])
+        self.assertIn("not a whole number", self.run_cmd("build", "tune"))
+
+    def test_another_kind_of_mark_with_no_bar_still_stops_the_build(self):
+        self.set(marks=[{"staff": "V", "kind": "words", "text": "invented"}])
+        with self.assertRaises(KeyError):
+            self.run_cmd("build", "tune")
+
+    def test_comparing_with_the_pdf_copes_with_a_chord_with_no_bar(self):
+        p2m.text.compare_text({}, [{"kind": "chord", "text": "C"}], {}, ["V"], lambda n: n, 1, False, True)
 
     def test_deliver_names_what_that_build_left_out(self):
         self.set(marks=[mark(2, "Am")], skipped={"2": "invented"})

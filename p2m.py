@@ -226,6 +226,8 @@ def run_structure(name, apply_all=False):
 
 def _text_chords(name, w, project, lay, on, replace, confirm, ran, nscored):
     """The chord part of the text stage: write the page's chords, or leave hand-edited ones alone and list the differences."""
+    if confirm:
+        project["chords_skips"] = sorted(project["skip_stacks"])
     try:
         found, bad = text.chords_from_sheet(w / "audiveris" / "omr", lay, project["U"])      # read even when off, to compare
         page = text.chord_marks(found, dict(project, marks=[]))
@@ -236,12 +238,11 @@ def _text_chords(name, w, project, lay, on, replace, confirm, ran, nscored):
         # switching off needs no page only for chords the tool wrote itself; anything else stays, and nothing is recorded
         if "chords_written" in project and text.update_chords(project, [], False, ran=ran):
             return ["## Chords: off"]
-        return ["## Chords: the page could not be read, so the chords in project.json are left as they are"]
+        doubt = text.chord_doubt(project, name)
+        return ["## Chords: the page could not be read, so the chords in project.json are left as they are"] + ([f"WARNING: {doubt}"] if doubt else [])
     beside = w / "chords_from_page.json"
     if replace:
         print(f"project.json copied to {keep.set_aside(w / 'project.json').name} before replacing the chords")
-    if confirm:
-        project["chords_skips"] = sorted(project["skip_stacks"])
     if text.update_chords(project, page, on, replace=replace, ran=ran):
         beside.unlink(missing_ok=True)
         if not on:

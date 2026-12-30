@@ -198,6 +198,10 @@ def _readable_chord(text):
     return bool(re.match(r"[A-G]", str(text)))
 
 
+def _bar_number(n):
+    return isinstance(n, (int, float)) and float(n).is_integer()
+
+
 def left_out_chords(project):
     """The chord marks build() will not put in the score, each with the reason. `project` as in project.json."""
     staves = {s["key"] for s in project["staves"]}
@@ -208,7 +212,7 @@ def left_out_chords(project):
         if mk.get("kind") != "chord":
             continue
         why = (f"cannot read {mk.get('text')!r} as a chord" if not _readable_chord(mk.get("text")) else
-               "its bar number is not a number" if not isinstance(mk.get("m"), (int, float)) else
+               "its bar number is not a whole number" if not _bar_number(mk.get("m")) else
                f"there is no staff {mk.get('staff')!r}" if mk.get("staff") not in staves else
                f"the score has bars 1 to {nmeas}" if not 1 <= mk["m"] <= nmeas else
                "that bar is blanked in this partial score" if mk["m"] in blanked else None)
@@ -307,7 +311,9 @@ def build(project, spec):
         _sub(mi, "midi-program", p.get("program", 1))
     marks = {}
     for mk in project.get("marks", []):
-        marks.setdefault((mk.get("m"), mk.get("staff")), []).append(mk)
+        # a chord with no bar or staff is named by left_out_chords; any other such mark stops the build, as nothing names it
+        where = (mk.get("m"), mk.get("staff")) if mk.get("kind") == "chord" else (mk["m"], mk["staff"])
+        marks.setdefault(where, []).append(mk)
     state = _Voices(U)
     for p in project["parts"]:
         staves = [s for s in project["staves"] if s["part"] == p["id"]]
