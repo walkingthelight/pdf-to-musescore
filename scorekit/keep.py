@@ -19,12 +19,46 @@ def records(w):
     return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
 
 
-def note(w, path, source=None):
+# project.json keys the tool keeps for itself: a change to them is not a correction that needs a build
+BOOKKEEPING = ("skipped", "chords_written", "chords_skips")
+
+
+def inputs(w):
+    """A fingerprint of everything a build reads that a person corrects: overrides and lyric fixes (comments aside), the
+    spec and project.json."""
+    w = Path(w)
+
+    def lines(name):
+        f = w / name
+        return [l for l in f.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")] if f.exists() else []
+
+    project = json.loads((w / "project.json").read_text(encoding="utf-8"))
+    parts = {"overrides.txt": lines("overrides.txt"), "lyric_fixes.txt": lines("lyric_fixes.txt"), "spec_auto.txt": lines("spec_auto.txt"),
+             "project.json": {k: v for k, v in project.items() if k not in BOOKKEEPING}}
+    return {name: hashlib.sha256(json.dumps(v, sort_keys=True).encode()).hexdigest() for name, v in parts.items()}
+
+
+def unbuilt(w, built):
+    """Why the build `built` (a MusicXML file) may lack saved corrections, or None when it has them all."""
+    w, built = Path(w), Path(built)
+    if not built.exists():
+        return None
+    then = records(w).get(built.name, {}).get("inputs")
+    if then is None:
+        return "there is no record of what the last build was made from"
+    now = inputs(w)
+    changed = [n for n in now if now[n] != then.get(n)]
+    return f"{', '.join(changed)} changed since the last build" if changed else None
+
+
+def note(w, path, source=None, built_from=None):
     """Remember that the tool has just written `path` (from the MusicXML `source`, when it is a score)."""
     data = records(w)
     entry = {"sha": digest(path)}
     if source:
         entry.update(source=Path(source).name, build=digest(source))
+    if built_from:
+        entry["inputs"] = built_from
     data[Path(path).name] = entry
     (Path(w) / RECORD).write_text(json.dumps(data, indent=1), encoding="utf-8")
 

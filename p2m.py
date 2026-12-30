@@ -17,12 +17,17 @@ Subcommands (NAME = work folder under paths.PDF_TO_MUSESCORE):
   build NAME      spec_auto.txt + overrides.txt -> spec_final.txt, out.musicxml; runs the structure checks
   check NAME      structure; pitches (vector: music-font glyphs; scans: heads Audiveris detected); rhythm (note onsets vs note-head
                   columns); tuplets (printed 3s vs triplet groups); writes review.html
-  render NAME     out.musicxml -> <title>.mscz and page PNGs. A score or style file you edited by hand is copied to NAME.kept-N.ext first
+  render NAME     out.musicxml -> <title>.mscz and page PNGs. A score or style file you edited by hand is copied to NAME.kept-N.ext first.
+                  Warns when overrides.txt, lyric_fixes.txt, spec_auto.txt or project.json changed since the last build (deliver refuses)
   crops NAME M..  PDF crops for Audiveris measure numbers M (for reading a measure by eye)
   strips NAME [--per-image 3] [--ruler]   one strip per system from in.pdf, labelled with page / system / how many bars Audiveris found there,
                   stacked into NAME/strips/strips_NN.png (single-melody lead sheets; for reading a whole page by eye)
   (check also writes review.html: the PDF crop and spec text of every flagged measure, so only those need reading by eye)
-  text NAME [--lyrics on|off] [--chords on|off]   the text stage (on by default): lyrics into the spec, chord symbols into marks; writes text_report.md
+  text NAME [--lyrics on|off] [--chords on|off|replace|confirm]   the text stage (on by default): lyrics into the spec, chord symbols into marks; writes text_report.md.
+                  Chords in project.json are rewritten only while they are exactly what `text` last wrote. Otherwise they are left
+                  alone: the page's version goes to chords_from_page.json and text_report.md lists the differences. `--chords
+                  replace` takes the page's (project.json is copied aside first). After a skip_stacks change to edited chords,
+                  check their bar numbers and run `--chords confirm`; until then deliver refuses
   lyrics NAME   proofread the captured lyrics (capitalization, punctuation): text-layer fixes for vector PDFs into lyric_fixes_auto.txt,
                 rule checks, and lyrics_proof.html (PDF crop of each system above the captured lines; read it, a scan has no other check).
                 Your corrections go in lyric_fixes.txt (`m12 L1 n2: Bells,`) and survive every rebuild (ADR 0014)
@@ -219,11 +224,49 @@ def run_structure(name, apply_all=False):
     return prop
 
 
+def _text_chords(name, w, project, lay, on, replace, confirm, ran, nscored):
+    """The chord part of the text stage: write the page's chords, or leave hand-edited ones alone and list the differences."""
+    try:
+        found, bad = text.chords_from_sheet(w / "audiveris" / "omr", lay, project["U"])      # read even when off, to compare
+    except FileNotFoundError:
+        if replace or on:
+            raise
+        return ["## Chords: off"]
+    page = text.chord_marks(found, dict(project, marks=[]))
+    beside = w / "chords_from_page.json"
+    if replace:
+        print(f"project.json copied to {keep.set_aside(w / 'project.json').name} before replacing the chords")
+    if confirm:
+        project["chords_skips"] = sorted(project["skip_stacks"])
+    if text.update_chords(project, page, on, replace=replace, ran=ran):
+        beside.unlink(missing_ok=True)
+        if not on:
+            return ["## Chords: off"]
+        lines = [f"## Chords: {len(found)} read" + (f", {len(bad)} unparsed {bad}" if bad else "")]
+    else:
+        beside.write_text(json.dumps(page, indent=1), encoding="utf-8")
+        differ = text.chord_differences(project["marks"], page, project["staves"][0]["key"])
+        lines = ["## Chords: LEFT AS THEY ARE, nothing changed" + ("" if on else " (they were not switched off)"),
+                 "They were edited by hand, or written before the tool kept a record of them.",
+                 f"The page's version is in {beside.name}; `text {name} --chords replace` takes it, after copying project.json aside.",
+                 f"Bars that differ: {len(differ)}"] + [f"  {d}" for d in differ]
+        if "chords_written" not in project:
+            lines.append("If skip_stacks changed since these chords were written, their bar numbers are off.")
+    if why := text.chord_doubt(project, name):
+        lines.append(f"WARNING: {why}")
+    gaps = text.chord_gaps(project["marks"], nscored)
+    return lines + ["runs of 3 or more measures with no chord (Audiveris probably dropped some): " + (", ".join(f"m{a}-m{b}" for a, b in gaps) or "none")]
+
+
 def run_text(name, lyrics=None, chords=None):
     """Text stage: lyrics (into spec_auto.txt tokens) and chord symbols (into project marks), each with an on/off switch."""
     w = work(name)
     project = load_project(name)
+    ran = "text" in project
     sw = project.setdefault("text", {"lyrics": True, "chords": True})
+    replace, confirm = chords == "replace", chords == "confirm"
+    if replace or confirm:
+        chords = True if replace else None
     if lyrics is not None:
         sw["lyrics"] = lyrics
     if chords is not None:
@@ -256,15 +299,7 @@ def run_text(name, lyrics=None, chords=None):
         report.append("Audiveris OCR reads lyrics from the page image; a label such as a character name in front of the first word can swallow it. Proofread against the PDF.")
     else:
         report.append("## Lyrics: off")
-    if sw["chords"]:
-        chords_found, bad = text.chords_from_sheet(w / "audiveris" / "omr", lay, project["U"])
-        project["marks"] = text.chord_marks(chords_found, project)
-        gaps = text.chord_gaps(project["marks"], nscored)
-        report += ["", f"## Chords: {len(chords_found)} read" + (f", {len(bad)} unparsed {bad}" if bad else ""),
-                   "runs of 3 or more measures with no chord (Audiveris probably dropped some): " + (", ".join(f"m{a}-m{b}" for a, b in gaps) or "none")]
-    else:
-        project["marks"] = [m for m in project.get("marks", []) if m.get("kind") != "chord"]
-        report += ["", "## Chords: off"]
+    report += [""] + _text_chords(name, w, project, lay, sw["chords"], replace, confirm, ran, nscored)
     (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
     (w / "text_report.md").write_text("\n".join(report) + "\n", encoding="utf-8")
     print("\n".join(report))
@@ -645,6 +680,14 @@ def run_lyrics(name):
     return flagged
 
 
+def _say_chord_trouble(name, project):
+    """Say which chords the score will not have, and whether their bar numbers are in doubt."""
+    if lost := builder.left_out_chords(project):
+        print(f"WARNING: {len(lost)} chord(s) are NOT in the score: {'; '.join(lost)}")
+    if why := text.chord_doubt(project, name):
+        print(f"WARNING: {why}")
+
+
 def do_build(name, tag=""):
     """tag=".partial" writes spec_final.partial.txt and out.partial.musicxml, leaving the full build alone."""
     w = work(name)
@@ -654,6 +697,7 @@ def do_build(name, tag=""):
     touched = spec.apply_overrides(sp, "\n".join(l for l in (w / "overrides.txt").read_text(encoding="utf-8").splitlines() if not l.startswith("#")), lost)
     if lost:
         print(f"lyrics dropped where an override changed the note count (re-enter them in overrides.txt): {', '.join(f'm{m} {s} v{v}' for m, s, v in lost[:12])}")
+    _say_chord_trouble(name, project)
     staves = [s["key"] for s in project["staves"]]
     if project.get("text", {}).get("lyrics", True):
         for problem in apply_lyric_fixes(w, sp, staves, project["nmeas"] - len(project["skip_stacks"])):
@@ -665,6 +709,7 @@ def do_build(name, tag=""):
     (w / f"spec_final{tag}.txt").write_text(spec.write_lines(sp, staves, project["nmeas"]), encoding="utf-8")
     tree = builder.build(project, sp)
     tree.write(w / f"out{tag}.musicxml", encoding="UTF-8", xml_declaration=True)
+    keep.note(w, w / f"out{tag}.musicxml", built_from=keep.inputs(w))
     print(f"built {project['nmeas']} measures; {len(touched)} override lines applied; {n} unmatched slur marks dropped"
           + (f"; {len(project['skipped'])} measure(s) skipped whole" if project.get("skipped") else ""))
     return project
@@ -820,6 +865,9 @@ def cmd_render(a):
     source = w / "out.musicxml"
     if not source.exists():
         sys.exit(f"{a.name} has no out.musicxml: run `build {a.name}` first (nothing was changed)")
+    if why := keep.unbuilt(w, source):
+        print(f"WARNING: {why}, so this render may leave corrections out. "
+              f"Run `build {a.name}`, then render again.")
     try:
         out, pages = write_score(w, project["title"], source, partial.is_partial(source.read_text(encoding="utf-8")))
     except render.MuseScoreError as e:
@@ -875,6 +923,7 @@ def produce_partial(name, reason, kinds=partial.KINDS, explicit=None):
     a change log is written. Returns a one-line summary. Skeleton projects (Audiveris exported nothing) skip every measure."""
     w = work(name)
     project = load_project(name)
+    keep.retire(w, score_names(w, project["title"])[1][0], "a later partial run did not finish")     # until this one writes it
     nmeas = project["nmeas"] - len(project["skip_stacks"])
     unverified = []
     if project.get("skeleton"):
@@ -985,21 +1034,43 @@ def cmd_deliver(a):
     w = work(a.name)
     project = load_project(a.name)
     full, part = score_names(w, project["title"])
-    if not a.partial and full[0].exists() and not full[1].exists() and not keep.stale(w, full[0]):
-        sys.exit(f"write {full[1]} first (what was fixed, left out and uncertain); {full[0].name} is current. "
-                 "To deliver the partial score instead, add --partial. Nothing was copied.")
+
+    def refuse_unbuilt(score):
+        source = w / keep.records(w).get(score.name, {}).get("source", "out.musicxml")
+        if why := keep.unbuilt(w, source):
+            again = f"`partial {a.name}`" if score == part[0] else f"`build {a.name}` and `render {a.name}`"
+            other = " To deliver the partial score instead, add --partial." if score == full[0] and part[0].exists() else ""
+            sys.exit(f"{why}, so {score.name} may lack corrections. Run {again}, "
+                     f"then deliver.{other} Nothing was copied.")
+
+    def refuse_stale(score):
+        if why := keep.stale(w, score):
+            again = f"`partial {a.name}` again" if score == part[0] else f"`render {a.name}` again"
+            sys.exit(f"{score.name} may not match the score as it is now: {why}. Run {again} (add --force if "
+                     f"{a.name} is parked or done), then deliver. Nothing was copied.")
+
+    if why := text.chord_doubt(project, a.name):
+        sys.exit(f"{why} Nothing was copied.")
+
     if a.partial:
+        if not part[0].exists():
+            sys.exit(f"there is no partial score: run `partial {a.name}` first (nothing copied)")
         full = part
+    elif full[0].exists():
+        refuse_unbuilt(full[0])
+        if not full[1].exists() and not keep.stale(w, full[0]):
+            other = " To deliver the partial score instead, add --partial." if part[0].exists() else ""
+            sys.exit(f"write {full[1]} first (what was fixed, left out and uncertain); {full[0].name} is current.{other} Nothing was copied.")
     ready = [(s, l) for s, l in (full, part) if s.exists() and l.exists() and not keep.stale(w, s)]   # the finished score goes first
     if not ready:
         for s, l in (full, part):
-            if s.exists() and keep.stale(w, s):
-                sys.exit(f"{s.name} may not match the score as it is now: {keep.stale(w, s)}. Run `render {a.name}` again (add --force if "
-                         f"{a.name} is parked or done), then deliver. Nothing was copied.")
+            if s.exists():
+                refuse_stale(s)
         if full[0].exists():
             sys.exit(f"write {full[1]} first (what was fixed, left out and uncertain)")
         sys.exit(f"{full[0].name} has not been rendered: run `render {a.name}` first (nothing copied)")
     src, log = ready[0]
+    refuse_unbuilt(src)
     if src == part[0]:
         print(f"note: delivering the partial score {src.name}" + (f"; {full[0].name} is not finished and current" if full[0].exists() else ""))
     dst, dst_log = paths.MY_SCORES / (a.as_name + ".mscz"), paths.MY_SCORES / (a.as_name + " change log.md")
@@ -1010,6 +1081,7 @@ def cmd_deliver(a):
         print(f"note: {src.name} was changed since render (edited by hand?); delivering it as it is")
     shutil.copy(src, dst)
     shutil.copy(log, dst_log)
+    _say_chord_trouble(a.name, dict(project, skipped=project.get("skipped") if src == part[0] else None))
     print("delivered", dst)
 
 
@@ -1042,7 +1114,7 @@ def main(argv=None):
     q = sub.add_parser("text")
     q.add_argument("name")
     q.add_argument("--lyrics", choices=("on", "off"))
-    q.add_argument("--chords", choices=("on", "off"))
+    q.add_argument("--chords", choices=("on", "off", "replace", "confirm"))
     sub.add_parser("lyrics").add_argument("name")
     q = sub.add_parser("structure")
     q.add_argument("name")
@@ -1104,7 +1176,7 @@ def main(argv=None):
         gate(a.name, a.force)
         cmd_render(a)
     elif a.cmd == "text":
-        run_text(a.name, None if a.lyrics is None else a.lyrics == "on", None if a.chords is None else a.chords == "on")
+        run_text(a.name, None if a.lyrics is None else a.lyrics == "on", {"on": True, "off": False}.get(a.chords, a.chords))
     elif a.cmd == "lyrics":
         run_lyrics(a.name)
     elif a.cmd == "structure":

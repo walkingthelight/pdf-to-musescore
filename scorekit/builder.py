@@ -194,6 +194,28 @@ CHORD_KINDS = {"": "major", "m": "minor", "7": "dominant", "maj7": "major-sevent
                "sus2": "suspended-second", "m7b5": "half-diminished"}
 
 
+def _readable_chord(text):
+    return bool(re.match(r"[A-G]", str(text)))
+
+
+def left_out_chords(project):
+    """The chord marks build() will not put in the score, each with the reason. `project` as in project.json."""
+    staves = {s["key"] for s in project["staves"]}
+    nmeas = project["nmeas"] - len(project.get("skip_stacks", []))
+    blanked = {int(n) for n in project.get("skipped") or {}}
+    out = []
+    for mk in project.get("marks", []):
+        if mk.get("kind") != "chord":
+            continue
+        why = (f"cannot read {mk.get('text')!r} as a chord" if not _readable_chord(mk.get("text")) else
+               f"there is no staff {mk.get('staff')!r}" if mk.get("staff") not in staves else
+               f"the score has bars 1 to {nmeas}" if not 1 <= mk["m"] <= nmeas else
+               "that bar is blanked in this partial score" if mk["m"] in blanked else None)
+        if why:
+            out.append(f"m{mk['m']} {mk.get('text')} ({why})")
+    return out
+
+
 def _harmony(m, offset, text):
     q = re.match(r"([A-G])([b#]?)(.*?)(?:/([A-G])([b#]?))?$", text)
     step, acc, suffix, bass, bacc = q.groups()
@@ -217,6 +239,8 @@ def _harmony(m, offset, text):
 def _mark(m, mk, stn):
     kind = mk["kind"]
     if kind == "chord":
+        if not _readable_chord(mk["text"]):
+            return                                  # named by left_out_chords
         _harmony(m, mk.get("offset", 0), mk["text"])
         return
     d = _sub(m, "direction", placement=mk.get("placement", "below" if kind in ("dynamics", "wedge") else "above"))

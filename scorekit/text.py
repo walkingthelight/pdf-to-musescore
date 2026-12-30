@@ -75,6 +75,66 @@ def chord_marks(chords, project):
     return marks
 
 
+def _chord_id(mark):
+    return mark["m"], mark.get("offset", 0), str(mark.get("staff")), str(mark.get("text"))
+
+
+def _chords(marks):
+    return sorted(_chord_id(m) for m in marks if m.get("kind") == "chord")
+
+
+def update_chords(project, page, on, replace=False, ran=False):
+    """Put the page's chords (`page`) into project["marks"], or none when `on` is false, but only over chords the tool can
+    tell are its own: exactly those it wrote last time (project["chords_written"]), or exactly the page's. Anything else
+    was edited by hand, or comes from before that record (`ran`: an earlier text run), and is left as it is.
+    project["chords_skips"] is skip_stacks as the chord bar numbers were last set for. Returns True when it wrote."""
+    marks = project.get("marks", [])
+    now, record = _chords(marks), project.get("chords_written")
+    skips = sorted(project.get("skip_stacks", []))
+    ours = (replace
+            or (record is not None and now == _chords(record))
+            or (now == _chords(page) and (on or record is None))
+            or (record is None and not ran and not now))
+    if not ours:
+        if record is None and not skips:            # nothing is skipped: take the numbers as right, and watch for a change
+            project.setdefault("chords_skips", skips)
+        return False
+    written = list(page) if on else []
+    project["marks"] = [m for m in marks if m.get("kind") != "chord"] + written
+    project["chords_written"], project["chords_skips"] = written, skips
+    return True
+
+
+def chord_differences(marks, page, top):
+    """One line for each bar where the chords in `marks` are not the page's."""
+    def bars(items):
+        out = {}
+        for bar, offset, staff, text in _chords(items):
+            out.setdefault(bar, []).append(text + (f" at {offset}" if offset else "") + (f" on {staff}" if staff != top else ""))
+        return out
+
+    mine, theirs = bars(marks), bars(page)
+    return [f"m{n}: you have {', '.join(mine.get(n, [])) or 'no chord'}; the page has {', '.join(theirs.get(n, [])) or 'no chord'}"
+            for n in sorted(set(mine) | set(theirs)) if mine.get(n) != theirs.get(n)]
+
+
+def chord_doubt(project, name):
+    """Why the chord bar numbers may be wrong after a change of skip_stacks, or None."""
+    if not _chords(project.get("marks", [])):
+        return None
+    skips = sorted(project.get("skip_stacks", []))
+    if "chords_skips" in project:
+        if project["chords_skips"] == skips:
+            return None
+        why = "skip_stacks changed since the chord bar numbers were set"
+    elif skips:
+        why = "there is no record of which skipped bars the chord bar numbers were written for"
+    else:
+        return None
+    return (f"{why}, so the chord bar numbers may be off. `text {name}` rewrites chords you have not edited. For edited chords, "
+            f"check the numbers and run `text {name} --chords confirm`, or take the page's with `text {name} --chords replace`.")
+
+
 def chord_gaps(marks, nmeas, run=3):
     """Measure runs of `run` or more with no chord symbol, when the score has chords at all: where Audiveris probably dropped some."""
     have = sorted({m["m"] for m in marks if m.get("kind") == "chord"})
