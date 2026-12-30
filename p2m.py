@@ -242,7 +242,8 @@ def _text_chords(name, w, project, lay, on, replace, confirm, ran, nscored):
         if not on and "chords_written" in project and text.update_chords(project, [], False, ran=ran):
             return ["## Chords: off"]
         doubt = text.chord_doubt(project, name)
-        return ["## Chords: the page could not be read, so the chords in project.json are left as they are"] + ([f"WARNING: {doubt}"] if doubt else [])
+        return (["## Chords: the page could not be read, so the chords in project.json are left as they are", CHECK_CHORDS]
+                + ([f"WARNING: {doubt}"] if doubt else []))
     beside = w / "chords_from_page.json"
     if replace:
         print(f"project.json copied to {keep.set_aside(w / 'project.json').name} before replacing the chords")

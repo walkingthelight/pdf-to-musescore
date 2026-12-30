@@ -206,7 +206,10 @@ class UnreadablePage(Chords):
             before = self.marks()
             self.set(skip_stacks=[4])
             with mock.patch.object(p2m.text, "chords_from_sheet", mock.Mock(side_effect=FileNotFoundError("invented"))):
-                self.assertNotIn("may be off", self.text("confirm"))
+                out = self.text("confirm")
+            self.assertNotIn("may be off", out)
+            self.assertIn(p2m.CHECK_CHORDS, out)
+            self.assertIn(p2m.CHECK_CHORDS, (self.w / "text_report.md").read_text(encoding="utf-8"))
             self.assertEqual(self.marks(), before)
             self.assertEqual(self.project()["chords_skips"], [4])
 
