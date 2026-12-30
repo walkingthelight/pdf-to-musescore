@@ -33,7 +33,7 @@ def inputs(w):
         return [l for l in f.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")] if f.exists() else []
 
     project = json.loads((w / "project.json").read_text(encoding="utf-8"))
-    parts = {"overrides.txt": lines("overrides.txt"), "lyric_fixes.txt": lines("lyric_fixes.txt"), "spec_auto.txt": lines("spec_auto.txt"),
+    parts = {**{n: lines(n) for n in ("overrides.txt", "lyric_fixes.txt", "lyric_fixes_auto.txt", "spec_auto.txt")},
              "project.json": {k: v for k, v in project.items() if k not in BOOKKEEPING}}
     return {name: hashlib.sha256(json.dumps(v, sort_keys=True).encode()).hexdigest() for name, v in parts.items()}
 
@@ -51,7 +51,7 @@ def unbuilt(w, built):
     return f"{', '.join(changed)} changed since the last build" if changed else None
 
 
-def note(w, path, source=None, built_from=None):
+def note(w, path, source=None, built_from=None, left_out=None):
     """Remember that the tool has just written `path` (from the MusicXML `source`, when it is a score)."""
     data = records(w)
     entry = {"sha": digest(path)}
@@ -59,6 +59,8 @@ def note(w, path, source=None, built_from=None):
         entry.update(source=Path(source).name, build=digest(source))
     if built_from:
         entry["inputs"] = built_from
+    if left_out:
+        entry["left_out"] = left_out
     data[Path(path).name] = entry
     (Path(w) / RECORD).write_text(json.dumps(data, indent=1), encoding="utf-8")
 

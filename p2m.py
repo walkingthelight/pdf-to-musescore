@@ -228,11 +228,12 @@ def _text_chords(name, w, project, lay, on, replace, confirm, ran, nscored):
     """The chord part of the text stage: write the page's chords, or leave hand-edited ones alone and list the differences."""
     try:
         found, bad = text.chords_from_sheet(w / "audiveris" / "omr", lay, project["U"])      # read even when off, to compare
-    except FileNotFoundError:
+        page = text.chord_marks(found, dict(project, marks=[]))
+    except Exception as e:
         if replace or on:
             raise
-        return ["## Chords: off"]
-    page = text.chord_marks(found, dict(project, marks=[]))
+        print(f"the page's chords could not be read ({e})")
+        found, bad, page = [], [], []
     beside = w / "chords_from_page.json"
     if replace:
         print(f"project.json copied to {keep.set_aside(w / 'project.json').name} before replacing the chords")
@@ -246,8 +247,10 @@ def _text_chords(name, w, project, lay, on, replace, confirm, ran, nscored):
     else:
         beside.write_text(json.dumps(page, indent=1), encoding="utf-8")
         differ = text.chord_differences(project["marks"], page, project["staves"][0]["key"])
-        lines = ["## Chords: LEFT AS THEY ARE, nothing changed" + ("" if on else " (they were not switched off)"),
-                 "They were edited by hand, or written before the tool kept a record of them.",
+        have = any(m.get("kind") == "chord" for m in project["marks"])
+        lines = ["## Chords: LEFT AS THEY ARE, nothing changed" + (" (they were not switched off)" if have and not on else ""),
+                 ("They were edited by hand, or written before the tool kept a record of them." if have else
+                  "project.json has none, and the tool cannot tell whether you removed them."),
                  f"The page's version is in {beside.name}; `text {name} --chords replace` takes it, after copying project.json aside.",
                  f"Bars that differ: {len(differ)}"] + [f"  {d}" for d in differ]
         if "chords_written" not in project:
@@ -680,9 +683,9 @@ def run_lyrics(name):
     return flagged
 
 
-def _say_chord_trouble(name, project):
+def _say_chord_trouble(name, project, lost):
     """Say which chords the score will not have, and whether their bar numbers are in doubt."""
-    if lost := builder.left_out_chords(project):
+    if lost:
         print(f"WARNING: {len(lost)} chord(s) are NOT in the score: {'; '.join(lost)}")
     if why := text.chord_doubt(project, name):
         print(f"WARNING: {why}")
@@ -697,7 +700,8 @@ def do_build(name, tag=""):
     touched = spec.apply_overrides(sp, "\n".join(l for l in (w / "overrides.txt").read_text(encoding="utf-8").splitlines() if not l.startswith("#")), lost)
     if lost:
         print(f"lyrics dropped where an override changed the note count (re-enter them in overrides.txt): {', '.join(f'm{m} {s} v{v}' for m, s, v in lost[:12])}")
-    _say_chord_trouble(name, project)
+    lost_chords = builder.left_out_chords(project)
+    _say_chord_trouble(name, project, lost_chords)
     staves = [s["key"] for s in project["staves"]]
     if project.get("text", {}).get("lyrics", True):
         for problem in apply_lyric_fixes(w, sp, staves, project["nmeas"] - len(project["skip_stacks"])):
@@ -709,7 +713,7 @@ def do_build(name, tag=""):
     (w / f"spec_final{tag}.txt").write_text(spec.write_lines(sp, staves, project["nmeas"]), encoding="utf-8")
     tree = builder.build(project, sp)
     tree.write(w / f"out{tag}.musicxml", encoding="UTF-8", xml_declaration=True)
-    keep.note(w, w / f"out{tag}.musicxml", built_from=keep.inputs(w))
+    keep.note(w, w / f"out{tag}.musicxml", built_from=keep.inputs(w), left_out=lost_chords)
     print(f"built {project['nmeas']} measures; {len(touched)} override lines applied; {n} unmatched slur marks dropped"
           + (f"; {len(project['skipped'])} measure(s) skipped whole" if project.get("skipped") else ""))
     return project
@@ -1040,8 +1044,9 @@ def cmd_deliver(a):
         if why := keep.unbuilt(w, source):
             again = f"`partial {a.name}`" if score == part[0] else f"`build {a.name}` and `render {a.name}`"
             other = " To deliver the partial score instead, add --partial." if score == full[0] and part[0].exists() else ""
-            sys.exit(f"{why}, so {score.name} may lack corrections. Run {again}, "
-                     f"then deliver.{other} Nothing was copied.")
+            edited = f" Edits made in {score.name} itself are not carried into the new one (a copy is kept)." if keep.hand_edited(w, score) else ""
+            sys.exit(f"{why}, so {score.name} may lack corrections. Run {again} (add --force if {a.name} is parked or done), "
+                     f"then deliver.{edited}{other} Nothing was copied.")
 
     def refuse_stale(score):
         if why := keep.stale(w, score):
@@ -1081,7 +1086,8 @@ def cmd_deliver(a):
         print(f"note: {src.name} was changed since render (edited by hand?); delivering it as it is")
     shutil.copy(src, dst)
     shutil.copy(log, dst_log)
-    _say_chord_trouble(a.name, dict(project, skipped=project.get("skipped") if src == part[0] else None))
+    built = keep.records(w).get(keep.records(w)[src.name]["source"], {})
+    _say_chord_trouble(a.name, project, built.get("left_out"))
     print("delivered", dst)
 
 

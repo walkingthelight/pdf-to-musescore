@@ -76,11 +76,18 @@ def chord_marks(chords, project):
 
 
 def _chord_id(mark):
-    return mark["m"], mark.get("offset", 0), str(mark.get("staff")), str(mark.get("text"))
+    return mark.get("m"), mark.get("offset") or 0, str(mark.get("staff")), str(mark.get("text"))
+
+
+def _order(value):
+    """Sort key that also copes with a hand-typed "2" where a number belongs."""
+    if isinstance(value, tuple):
+        return tuple(_order(v) for v in value)
+    return (0, value, "") if isinstance(value, (int, float)) else (1, 0, str(value))
 
 
 def _chords(marks):
-    return sorted(_chord_id(m) for m in marks if m.get("kind") == "chord")
+    return sorted((_chord_id(m) for m in marks if m.get("kind") == "chord"), key=_order)
 
 
 def update_chords(project, page, on, replace=False, ran=False):
@@ -96,8 +103,6 @@ def update_chords(project, page, on, replace=False, ran=False):
             or (now == _chords(page) and (on or record is None))
             or (record is None and not ran and not now))
     if not ours:
-        if record is None and not skips:            # nothing is skipped: take the numbers as right, and watch for a change
-            project.setdefault("chords_skips", skips)
         return False
     written = list(page) if on else []
     project["marks"] = [m for m in marks if m.get("kind") != "chord"] + written
@@ -115,7 +120,7 @@ def chord_differences(marks, page, top):
 
     mine, theirs = bars(marks), bars(page)
     return [f"m{n}: you have {', '.join(mine.get(n, [])) or 'no chord'}; the page has {', '.join(theirs.get(n, [])) or 'no chord'}"
-            for n in sorted(set(mine) | set(theirs)) if mine.get(n) != theirs.get(n)]
+            for n in sorted(set(mine) | set(theirs), key=_order) if mine.get(n) != theirs.get(n)]
 
 
 def chord_doubt(project, name):
@@ -127,7 +132,7 @@ def chord_doubt(project, name):
         if project["chords_skips"] == skips:
             return None
         why = "skip_stacks changed since the chord bar numbers were set"
-    elif skips:
+    elif skips or ("text" in project and "chords_written" not in project):
         why = "there is no record of which skipped bars the chord bar numbers were written for"
     else:
         return None

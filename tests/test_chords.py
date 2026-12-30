@@ -154,6 +154,16 @@ class OldFolders(Chords):
         self.old_folder((1, "F"), (2, "G"))
         self.assertIn("their bar numbers are off", self.text())
         self.assertEqual(self.marks(), [(1, "F"), (2, "G")])
+        with self.assertRaisesRegex(SystemExit, "may be off"):
+            self.deliver()
+        self.text("confirm")
+        self.run_cmd("deliver", "tune", "--as", "Tune")
+
+    def test_switched_off_earlier_says_there_are_none(self):
+        self.set(text={"lyrics": True, "chords": False})
+        out = self.text("off")
+        self.assertIn("has none", out)
+        self.assertNotIn("not switched off", out)
 
 
 class SkipsAfterEdits(Chords):
@@ -189,6 +199,26 @@ class NothingLeftOutUnsaid(Chords):
     def test_a_chord_on_a_blanked_bar_is_named(self):
         self.set(marks=[mark(2, "Am")], skipped={"2": "invented"})
         self.assertIn("m2 Am (that bar is blanked", self.run_cmd("build", "tune"))
+
+    def test_new_automatic_lyric_fixes_need_a_build(self):
+        self.finish()
+        (self.w / "lyric_fixes_auto.txt").write_text("m1 L1 n1: La,\n", encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "lyric_fixes_auto.txt changed"):
+            self.run_cmd("deliver", "tune", "--as", "Tune")
+
+    def test_odd_hand_typed_values_do_not_crash_build(self):
+        self.set(marks=[dict(mark(1, "C"), offset=None), mark(1, "F"), mark("2", "G")])
+        self.assertIn("not a number", self.run_cmd("build", "tune"))
+
+    def test_deliver_names_what_that_build_left_out(self):
+        self.set(marks=[mark(2, "Am")], skipped={"2": "invented"})
+        self.finish()
+        project = self.project()
+        del project["skipped"]
+        (self.w / "project.json").write_text(json.dumps(project), encoding="utf-8")
+        self.run_cmd("build", "tune")
+        self.run_cmd("render", "tune")
+        self.assertNotIn("NOT in the score", self.run_cmd("deliver", "tune", "--as", "Tune"))
 
     def test_a_build_with_no_record_is_not_delivered(self):
         self.finish()
