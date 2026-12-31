@@ -33,7 +33,7 @@ python3 p2m.py deliver Chandelier --as "Chandelier"
 python3 p2m.py init Silver_Bells score.pdf --quartet brass   # TTBB instrument preset: sax (default), brass or chamber
 python3 p2m.py lyrics Chandelier     # proofread captured lyrics against the PDF's text layer
 python3 p2m.py partial Chandelier    # write what could be read; unclear measures are skipped whole, with a red note saying why
-python3 unroll.py IN.mscz OUT.mscz   # write repeats, endings and D.S./D.C. jumps out as plain bars
+python3 unroll.py IN.mscz OUT.mscz   # write repeats, endings and D.S./D.C. jumps out as plain bars (stops if unsure)
 ```
 
 I don't include sample PDFs. Sheet music is under copyright, so the tests use synthetic pages and specs instead.
