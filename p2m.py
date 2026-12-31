@@ -160,7 +160,7 @@ def cmd_resume(a):
     st = budget.resume(w, budget.ensure(w), a.minutes, a.rounds)
     project = load_project(a.name)
     if project.pop("skipped", None):       # working on it again: the next build is a full one
-        (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
+        keep.save(w / "project.json", json.dumps(project, indent=1))
     print(f"{a.name} active again: +{a.minutes} min, +{a.rounds} rounds (now {budget.DEFAULTS['minutes'] + st['extra_minutes']} min / {budget.DEFAULTS['rounds'] + st['extra_rounds']} rounds)")
 
 
@@ -216,7 +216,7 @@ def run_structure(name, apply_all=False):
     fields = ("pickups", "barlines", "time", "key", "clef_changes") if apply_all else structure.SAFE_FIELDS
     lines = structure.diff(project, prop, fields)
     structure.apply(project, prop, fields)
-    (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
+    keep.save(w / "project.json", json.dumps(project, indent=1))
     print(f"structure: pickups {prop['pickups']}, {sum(1 for b in prop['barlines'].values() for x in b.values() if x.get('repeat'))} repeat sign(s), "
           f"{sum(1 for b in prop['barlines'].values() for x in b.values() if x.get('ending'))} ending mark(s) applied" + ("; meter/key/clef applied too" if apply_all else ""))
     for l in lines:
@@ -311,7 +311,7 @@ def run_text(name, lyrics=None, chords=None):
     else:
         report.append("## Lyrics: off")
     report += [""] + _text_chords(name, w, project, lay, sw["chords"], replace, confirm, ran, nscored)
-    (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
+    keep.save(w / "project.json", json.dumps(project, indent=1))
     (w / "text_report.md").write_text("\n".join(report) + "\n", encoding="utf-8")
     print("\n".join(report))
 
@@ -372,7 +372,7 @@ def apply_facts(a, w):
     if pickup:
         project["pickups"] = [1]
         project["pickup_beats"] = float(pickup)
-    (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
+    keep.save(w / "project.json", json.dumps(project, indent=1))
     print("Using what you gave:", {k: v for k, v in (("key", key), ("time", time), ("pickup beats", pickup)) if v})
 
 
@@ -457,13 +457,13 @@ def cmd_init(a):
                "font": prof_name, "parts": parts, "staves": staves, "nmeas": nstacks, "skip_stacks": [],
                "time": meter or [[1, [4, 4]]], "key": key or [[1, 0]], "cut_time": False, "clef_changes": {},
                "barlines": {}, "marks": [], "detected_by_audiveris": {"xml_measures": n_xml, "stacks": nstacks}}
-    (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
+    keep.save(w / "project.json", json.dumps(project, indent=1))
     (w / "layout.json").write_text(json.dumps(lay), encoding="utf-8")
     maps = _bar_alignment(w, project, xml_path, prof_name)
     if maps:
         project["stack_map"], project["xml_map"] = maps
         project["nmeas"] = len(maps[0])
-        (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
+        keep.save(w / "project.json", json.dumps(project, indent=1))
         print(f"bar alignment: {nstacks} bars on the page, {n_xml} measures from Audiveris -> {project['nmeas']} score measures "
               f"({sum(1 for x in maps[1] if x == 0)} bar(s) Audiveris has no measure for)")
     (w / "overrides.txt").write_text("# spec lines that replace a voice; `DELETE` removes one\n", encoding="utf-8")
@@ -471,7 +471,7 @@ def cmd_init(a):
     seen = prep.clef_octave(xml_path)
     if wanted is not None and seen is not None and wanted != seen:
         project["octave_shift"] = wanted - seen
-        (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
+        keep.save(w / "project.json", json.dumps(project, indent=1))
         print(f"Clef: Audiveris read the G clef with octave change {seen:+d}; pitches moved {wanted - seen:+d} octave(s) to match the clef you gave"
               + ("" if getattr(a, "clef", None) else " (treble assumed)"))
     text = auto_spec(project, lay, xml_path)
@@ -944,7 +944,7 @@ def produce_partial(name, reason, kinds=partial.KINDS, explicit=None):
         pre = unbuildable_measures(name)
         pre.update({n: "Audiveris has no measure for this bar" for n, x in enumerate(project.get("xml_map", []), 1) if x == 0})
         project["skipped"] = {str(n): r for n, r in pre.items()}
-        (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
+        keep.save(w / "project.json", json.dumps(project, indent=1))
         try:
             do_build(name, tag=".partial")
             flags = do_check(name, tag=".partial")
@@ -957,14 +957,14 @@ def produce_partial(name, reason, kinds=partial.KINDS, explicit=None):
     project = load_project(name)
     if partial.too_small(nmeas, skipped):         # below the minimum share kept: no score, only a report
         project.pop("skipped", None)
-        (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
+        keep.save(w / "project.json", json.dumps(project, indent=1))
         ctx = f"Why partial: {reason}." + "".join(" Note: " + n + "." for n in project.get("skeleton_notes", []))
         keep.retire(w, score_names(w, project["title"])[1][0], "a later partial run wrote no score")
         log = write_log(w, partial.report_too_small(project["title"], nmeas, skipped, ctx))
         return (f"No partial score written: only {nmeas - len(skipped)} of {nmeas} measures could be read, below the {partial.MIN_KEPT:.0%} minimum "
                 f"(report in {log}). ")
     project["skipped"] = {str(n): r for n, r in sorted(skipped.items())}
-    (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
+    keep.save(w / "project.json", json.dumps(project, indent=1))
     do_build(name, tag=".partial")
     ctx = f"Why partial: {reason}." + "".join(" Note: " + n + "." for n in project.get("skeleton_notes", []))
     log = write_log(w, partial.report(project["title"], nmeas, skipped, ctx, unverified))
@@ -1001,7 +1001,7 @@ def _skeleton_exit(a, w, prof, why):
                "font": prof.get("font_profile"), "parts": parts, "staves": staves, "nmeas": sk["nmeas"], "skip_stacks": [],
                "time": [[1, sk["time"] or [4, 4]]], "key": [[1, 0]], "cut_time": False, "clef_changes": {}, "barlines": {}, "marks": [],
                "skeleton": True, "skeleton_notes": sk["notes"] + ["key signature not read: C major assumed"], "text": {"lyrics": False, "chords": False}}
-    (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
+    keep.save(w / "project.json", json.dumps(project, indent=1))
     (w / "overrides.txt").write_text("# spec lines that replace a voice; `DELETE` removes one\n", encoding="utf-8")
     (w / "spec_auto.txt").write_text("".join(f"m{m} S{i} v1: R\n" for m in range(1, sk["nmeas"] + 1) for i in range(1, n + 1)), encoding="utf-8")
     budget.start(w, state="skipped")
@@ -1018,7 +1018,7 @@ def cmd_quartet(a):
     w = work(a.name)
     project = load_project(a.name)
     project["parts"] = quartets.assign(project["parts"], [p["id"] for p in project["parts"] if p["id"] != "PNO"], key)
-    (w / "project.json").write_text(json.dumps(project, indent=1), encoding="utf-8")
+    keep.save(w / "project.json", json.dumps(project, indent=1))
     print(f"{a.name}: {quartets.PRESETS[key]['title']} ->", "; ".join(f"{p['name']} = {p.get('instrument', p['name'])} (program {p['program']})" for p in project["parts"]), "\nRebuild with: build / render")
 
 
