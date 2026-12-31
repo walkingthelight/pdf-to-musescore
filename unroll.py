@@ -44,7 +44,8 @@ def _sound_attrs(d):
 def measure_info(m):
     """Repeat / ending / jump facts of one <measure> (part 1)."""
     inf = {"start": False, "end": 0, "times": None, "volta": None, "opens": False, "unclosed": False, "segno": [], "coda": [],
-           "tocoda": [], "dalsegno": [], "dacapo": False, "fine": False, "text_jump": False, "text_fine": False}
+           "tocoda": [], "dalsegno": [], "dacapo": False, "fine": False, "text_jump": False, "text_fine": False,
+           "al_coda": False, "al_fine": False}
     for b in m.findall("barline"):
         r = b.find("repeat")
         if r is not None:
@@ -58,8 +59,8 @@ def measure_info(m):
             nums = [int(x) for x in re.findall(r"\d+", e.get("number", ""))]
             inf["volta"] = set(nums)
             inf["opens"] = True
-    for d in m.findall("direction"):
-        a = _sound_attrs(d)
+    bare = [dict(s.attrib) for s in m.findall("sound")]          # <sound> may also sit straight under the measure
+    for a in [_sound_attrs(d) for d in m.findall("direction")] + bare:
         if "segno" in a:
             inf["segno"].append(a["segno"])
         if "coda" in a:
@@ -74,6 +75,8 @@ def measure_info(m):
             inf["fine"] = True
     words = [(w.text or "").strip() for w in m.iter("words")]
     inf["text_jump"] = any(PLAIN_JUMP.search(w) for w in words) and not (inf["dalsegno"] or inf["dacapo"] or inf["tocoda"])
+    inf["al_coda"] = any(re.search(r"\bal\s+coda\b", w, re.I) for w in words)
+    inf["al_fine"] = any(re.search(r"\bal\s+fine\b", w, re.I) for w in words)
     inf["text_fine"] = any(w.lower().rstrip(".") == "fine" for w in words) and not inf["fine"]
     return inf
 
@@ -183,6 +186,18 @@ def check_jumps(infos, groups):
             raise Unsupported(f"bar {j + 1}: there is a coda but no To Coda")
         for i in bars("text_fine"):
             raise Unsupported(f"bar {i + 1}: 'Fine' is written in words only; make it a Fine mark in MuseScore")
+        if infos[j]["al_coda"] and not tocodas:
+            raise Unsupported(f"bar {j + 1}: it says al Coda but there is no To Coda mark")
+        if infos[j]["al_fine"] and not bars("fine"):
+            raise Unsupported(f"bar {j + 1}: it says al Fine but there is no Fine mark")
+        if infos[j]["dalsegno"] and seg[infos[j]["dalsegno"][0]] > j:
+            raise Unsupported(f"bar {j + 1}: the segno for this D.S. is later in the score")
+        for i in tocodas + bars("fine"):
+            if i > j:
+                raise Unsupported(f"bar {i + 1}: a To Coda or Fine after the D.C. / D.S. at bar {j + 1}")
+        for i in tocodas:
+            if cod[infos[i]["tocoda"][0]] <= i:
+                raise Unsupported(f"bar {i + 1}: the coda sign is before its To Coda")
         later = next((x for x in infos[j + 1:] if x["start"] or x["end"]), None)
         if later is not None and not later["start"]:
             raise Unsupported(f"bar {j + 1}: a D.C. / D.S. inside a repeated section")
@@ -269,6 +284,11 @@ def strip_structure(m, last):
             or d.find(".//coda") is not None or (words and JUMP_WORDS.match(words))
         if is_jump:
             m.remove(d)
+    for s in m.findall("sound"):
+        for k in ("segno", "coda", "tocoda", "dalsegno", "dacapo", "fine"):
+            s.attrib.pop(k, None)
+        if not s.attrib and not len(s):
+            m.remove(s)
     for p in m.findall("print"):
         m.remove(p)
 

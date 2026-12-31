@@ -60,6 +60,14 @@ class Order(unittest.TestCase):
         self.assertEqual(order(FWD, end(), TOCODA, DC, CODA + FWD, end()), [1, 2, 1, 2, 3, 4, 1, 2, 3, 5, 6, 5, 6])
 
 
+class BareSound(unittest.TestCase):
+    def test_a_jump_written_straight_under_the_measure_is_followed_and_removed(self):
+        self.assertEqual(order('', '<sound dacapo="yes"/>'), [1, 2, 1, 2])
+        m = ET.fromstring('<measure number="1"><sound dacapo="yes" tempo="90"/><sound fine="yes"/></measure>')
+        unroll.strip_structure(m, last=False)
+        self.assertEqual([s.attrib for s in m.findall('sound')], [{'tempo': '90'}])
+
+
 class Refused(unittest.TestCase):
     def refused(self, saying, *bars):
         with self.assertRaisesRegex(unroll.Unsupported, saying):
@@ -73,6 +81,12 @@ class Refused(unittest.TestCase):
         self.refused('coda', '', TOCODA, DC)
         self.refused('in words only', '', sound('D.C. al Fine'))
         self.refused('inside a repeat', FWD, DC, end())
+        self.refused('al Coda', '', SEGNO, '', sound('D.S. al Coda', dalsegno="s"), '')
+        self.refused('al Fine', '', '', sound('D.C. al Fine', dacapo="yes"))
+        self.refused('later in the score', '', DS, '', SEGNO, '')
+        self.refused('after the D.C.', '', DC, TOCODA, CODA)
+        self.refused('after the D.C.', '', DC, FINE)
+        self.refused('coda sign is before', CODA, TOCODA, DC)
         self.refused('ending', ending(1), ending(3, False))                        # no 2nd ending
         self.refused('ending', ending(1, False), ending(2, False))                 # no repeat to go back from
         self.refused('ending', ending(1), ending(2), '')                           # nowhere to go after the 2nd
