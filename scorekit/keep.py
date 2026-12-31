@@ -4,10 +4,24 @@ written.json: {file name: {"sha": hash of the file as written, "source": MusicXM
 """
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 
 RECORD = "written.json"
+
+
+def save(path, text):
+    """Write beside `path`, then swap: a crash part way leaves the old file whole."""
+    path = Path(os.path.realpath(path))        # a linked file stays a link
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    if path.exists():
+        shutil.copymode(path, tmp)
+    os.replace(tmp, path)
 
 
 def digest(path):
@@ -62,7 +76,7 @@ def note(w, path, source=None, built_from=None, left_out=None):
     if left_out:
         entry["left_out"] = left_out
     data[Path(path).name] = entry
-    (Path(w) / RECORD).write_text(json.dumps(data, indent=1), encoding="utf-8")
+    save(Path(w) / RECORD, json.dumps(data, indent=1))
 
 
 def retire(w, path, why):
@@ -70,7 +84,7 @@ def retire(w, path, why):
     data = records(w)
     if entry := data.get(Path(path).name):
         entry["retired"] = why
-        (Path(w) / RECORD).write_text(json.dumps(data, indent=1), encoding="utf-8")
+        save(Path(w) / RECORD, json.dumps(data, indent=1))
 
 
 def stale(w, score):

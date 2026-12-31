@@ -1,6 +1,10 @@
 # Changelog
 Code-only. Newest first.
 
+## 2026-12-30
+### Fixed
+- A crash while saving could leave `project.json` (which holds hand corrections) or `written.json` cut short. Both are now written beside the old file and swapped in.
+
 ## 2026-12-29 (safety fixes)
 - `text` rewrites chords only while they are exactly what it wrote. Hand-edited chords are left alone, the page's version goes to `chords_from_page.json` and the differences are listed; `--chords replace` takes the page's.
 - After a `skip_stacks` change to edited chords, `deliver` refuses until `text --chords confirm` or `replace`.
