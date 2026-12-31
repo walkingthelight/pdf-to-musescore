@@ -1,6 +1,12 @@
 # Changelog
 Code-only. Newest first.
 
+## 2026-12-31
+### Fixed
+- `unroll.py` wrote some playing orders wrong: a third ending was lost, both endings were played after a D.C., and a second repeat with no start sign ran long.
+### Changed
+- `unroll.py` now stops, names the bar and writes nothing when the order is not certain (for example two D.C./D.S., a jump inside a repeated section, gaps in the ending numbers, a jump written only as text, or a second end repeat with no start sign).
+
 ## 2026-12-30
 ### Fixed
 - A crash while saving could leave `project.json` (which holds hand corrections) or `written.json` cut short. Both are now written beside the old file and swapped in.
